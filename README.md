@@ -8,7 +8,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 - **3D 天图**：OpenTK 实时星空可视化，卫星轨迹与地面站方向
 - **电台 CAT**：串口直控（不依赖 OmniRig），支持 Icom CI-V 与 Yaesu ASCII 两类协议；Split 上下行频率、模式、滤波、CTCSS 发射亚音、S 表读数
 - **云台随动**：PELCO-D 协议 RS485 云台开环跟踪，档位转速标定、前馈提前量、结束自动归位
-- **SSTV 接收**：外接 QSSTV 解码子进程（headless 监听），轮询出图与电平指示
+- **SSTV 接收**：外部 QSSTV 子进程解码，后台窗口截屏取帧并轮询出图、电平指示
 - **视频监控**：ffmpeg 拉取 RTSP（H.264/H.265 → MJPEG），或直接读取 HTTP MJPEG 流
 - **通联日志**：手工记录 QSO，本地保存，CSV / ADIF 导出
 
@@ -73,7 +73,33 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 
 ### SSTV 接收
 
-依赖外部 **QSSTV（headless 监听模式）** 作为解码子进程，软件只负责启停、轮询出图与电平指示。详见下方"外部组件"。
+通过外部 **QSSTV-Experimental** 子进程完成解码，本软件只负责启停、后台窗口截屏取帧、轮询落盘图与电平指示。引用方式、上游出处与许可义务见下方"开源组件引用：QSSTV-Experimental"。
+
+## 硬件接线示意
+
+```
+┌──────────────────────────────────────────────────┐
+│              SatControl 主程序（PC）              │
+│              Windows / .NET 8 / x86               │
+└──────┬──────────────┬──────────────┬───────────────┘
+       │              │              │
+  串口1 CAT       串口2 RS485    局域网 WIFI        声卡
+       │              │              │              │
+┌──────┴─────┐ ┌─────┴──────┐ ┌──┴──────────┐ ┌──┴─────────┐
+│ 电台        │ │ 云台 PELCO-D│ │ 摄像头       │ │ USB 声卡   │
+│ FT-991A/    │ │ 地址1 9600 │ │ RTSP/HTTP   │ │ ← 音频线   │
+│ IC-705      │ │ 8N1 开环   │ │ MJPEG 局域网│ └────────────┘
+└────────────┘ └─────────────┘ └─────────────┘
+```
+
+| 链路 | 接口 | 说明 |
+| --- | --- | --- |
+| 电台 CAT | 串口 / USB 转串口 | 软件按协议（Yaesu ASCII / Icom CI-V）读写频率、模式、Split、亚音、S 表；端口与波特率在 `[电台]` 配置 |
+| 云台随动 | RS485（USB 转 RS485 适配器） | PELCO-D 地址 `1`、`9600 8N1`，A/B 线勿接反、共地；无位置反馈，开环随动 |
+| 摄像头 | 局域网 WIFI | RTSP（ffmpeg 转 MJPEG）或 HTTP MJPEG；地址/账号/密码在 `[视频]` 配置 |
+| 音频（SSTV） | 声卡 / USB 音频设备 | 电台发射/接收音频经音频线送入声卡，QSSTV 子进程采集解码 |
+
+> 电台与云台各自占用一个串口；摄像头走网络，不占串口。音频线只在 SSTV 接收时接入。
 
 ## 引用的资源文件
 
@@ -92,8 +118,37 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 
 | 组件 | 放置位置 | 许可 |
 | --- | --- | --- |
-| QSSTV（Experimental） | 输出目录 `qsstv/` | GPL，遵循其许可证与随附第三方声明 |
+| QSSTV-Experimental 预编译包 | 输出目录 `qsstv/`（`qsstv-experimental.exe` + 运行库 + 许可证） | GPL v3，详见下方说明 |
 | ffmpeg 可执行文件 | 输出目录 `ffmpeg.exe` 或 `tools/ffmpeg/ffmpeg.exe` | LGPL/GPL，按 ffmpeg 许可证 |
+
+## 开源组件引用：QSSTV-Experimental
+
+本软件的 SSTV 解码能力**不是自研 DSP**，而是调用外部开源程序 **QSSTV-Experimental** 完成。以下为引用关系与合规说明。
+
+### 上游出处与许可证
+
+| 项 | 说明 |
+| --- | --- |
+| 所使用程序 | QSSTV-Experimental（SSTV / HAMDRM 收发解码） |
+| 上游仓库 | https://github.com/jbdubbs/QSSTV-Experimental |
+| 原始项目 | QSSTV 9.5.11，作者 Johan Maes（ON4QZ），官网 https://www.qsl.net/o/on4qz |
+| 许可证 | **GPL v3**（GNU General Public License v3），与上游一致 |
+| 包内随附文件 | `COPYING`（GPL v3 全文）、`THIRD_PARTY_LICENSES.md`（其捆绑的 Qt6、FFTW、Hamlib、图像库等第三方许可清单） |
+
+> 本机 `qsstv/` 目录放置的是 QSSTV-Experimental 的**预编译 Windows 64 位二进制发布包**（含可执行文件、Qt6 与 FFTW 等运行库、用户手册），**不含 QSSTV 源码**；本仓库也未复制其源码。
+
+### 本软件如何调用它
+
+- **外部独立进程**：通过 `Process.Start` 拉起 `qsstv/qsstv-experimental.exe`，与本主程序是进程隔离关系；**不静态/动态链接其代码，也未把其源码编译进本工程**，因此本工程不构成对 QSSTV 的链接或衍生作品。
+- **运行方式**：启动其默认 RX 图形窗口后，立即把窗口移到屏幕外隐藏，本软件通过 Win32 查找主窗、截屏取帧，并轮询其落盘 PNG 出图；另有一次子进程调用用于枚举可用 SSTV 模式。
+- **音频来源**：QSSTV 直接采集本机声卡/USB 音频设备的电台音频；本软件仅提供电平指示与出图展示。
+- **位数说明**：主程序为 x86，但 QSSTV 子进程是独立的 64 位 exe，两者位数互不影响。
+
+### 分发与许可义务
+
+- 本软件按"外部进程调用"方式使用 QSSTV；如随发布包**整体附带** QSSTV 二进制包，须保留 `qsstv/COPYING` 与 `qsstv/THIRD_PARTY_LICENSES.md`，并在文档中注明解码能力来自 QSSTV-Experimental、上游出处与 GPL v3 许可。
+- QSSTV 内部捆绑组件（Qt6、FFTW、Hamlib、OpenJPEG、libjpeg、libwebp 等）的许可以其包内 `THIRD_PARTY_LICENSES.md` 为准；再次分发前请通读该文件。
+- 本仓库**不包含** QSSTV 二进制包与运行库（已被 `.gitignore` 排除）；使用者需从其上游 Releases 自行下载对应 Windows 版本，放入输出目录 `qsstv/`。
 
 > 摄像头账号密码、观测站经纬度、设备串口号等敏感信息只写在本地 `peizhi.ini`，已被 `.gitignore` 排除，不会提交到公开仓库。
 
@@ -135,4 +190,4 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 本项目为个人业余无线电自用工具，硬件驱动、标定参数与默认值按本机设备整理，移植到其他电台/云台时需重新标定。软件按"现状"提供，不保证适用于所有设备。
 
-License: 个人学习交流使用；外部组件（QSSTV、ffmpeg、OpenTK、NAudio、OrbitTools 等）遵循各自许可证。
+License: 本仓库代码为个人学习交流使用；外部组件的许可各自独立——SSTV 解码来自 **QSSTV-Experimental（GPL v3，见"开源组件引用"小节）**，ffmpeg、OpenTK、NAudio、OrbitTools 等遵循各自许可证。
