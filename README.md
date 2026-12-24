@@ -186,8 +186,10 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 发布后把 `qsstv/`、`tools/ffmpeg/` 等外部组件放到输出目录对应位置。
 
-## 说明
+## 许可证与第三方组件
 
-本项目为个人业余无线电自用工具，硬件驱动、标定参数与默认值按本机设备整理，移植到其他电台/云台时需重新标定。软件按"现状"提供，不保证适用于所有设备。
+- 主代码：**MIT License**，见 [`LICENSE`](LICENSE)；版权 © 2026 BH8QYZ。
+- 第三方组件许可清单、版权归属与合规提示：见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- 重点注意：轨道解算库 **OrbitTools 仅限非商业使用**（商用需联系作者授权）；SSTV 解码来自 **QSSTV-Experimental（GPL v3）**，以独立外部子进程方式调用；ffmpeg 为 LGPL/GPL 混合。
 
-License: 本仓库代码为个人学习交流使用；外部组件的许可各自独立——SSTV 解码来自 **QSSTV-Experimental（GPL v3，见"开源组件引用"小节）**，ffmpeg、OpenTK、NAudio、OrbitTools 等遵循各自许可证。
+本项目为个人业余无线电自用工具，硬件驱动、标定参数与默认值按本机设备整理，移植到其他电台/云台时需重新标定。软件按"现状"提供，不保证适用于所有设备；各第三方组件许可证优先于本项目，商用或对外大规模分发前请对照其原文并咨询专业人士。
