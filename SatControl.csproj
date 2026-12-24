@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>BH8QYZ的业余卫星追踪软件</AssemblyName>
+    <RootNamespace>SatControl</RootNamespace>
+    <AssemblyTitle>BH8QYZ的业余卫星追踪软件</AssemblyTitle>
+    <Product>BH8QYZ的业余卫星追踪软件</Product>
+    <Description>BH8QYZ 业余卫星追踪软件（内置 SGP4 轨道解算 / CAT 电台控制 / PELCO-D 云台随动 / 内置 SSTV 解码）</Description>
+    <Company>BH8QYZ</Company>
+    <!-- 电台/云台均走串口直控（内置 CAT 驱动，不再依赖外置 OmniRig）；保持 x86 以兼容部分 32 位串口库 -->
+    <PlatformTarget>x86</PlatformTarget>
+    <Platforms>x86</Platforms>
+    <ApplicationIcon>app\app.ico</ApplicationIcon>
+    <!-- 嵌入 DPI 感知 manifest，避免被系统按 legacy DPI Unaware 启动导致高缩放错位 -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 串口支持 -->
+    <PackageReference Include="OpenTK.GLControl" Version="4.0.2" />
+    <PackageReference Include="System.IO.Ports" Version="8.0.0" />
+    <!-- SGP4 轨道解算 -->
+    <PackageReference Include="Zeptomoby.OrbitTools.Core" Version="2.1.0" />
+    <PackageReference Include="Zeptomoby.OrbitTools.Orbit" Version="2.1.0" />
+    <!-- 声卡采集（内置 SSTV 解码 DSP） -->
+    <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 排除 tools、SstvTest 下的独立测试工程，避免其源码与生成的 AssemblyInfo 混入主编译 -->
+    <Compile Remove="tools\**\*.cs" />
+    <Compile Remove="SstvTest\**\*.cs" />
+    <Compile Remove="SstvDiag\**\*.cs" />
+    <Compile Remove="LevelProbe\**\*.cs" />
+    <Compile Remove="RxEmbedTest\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ini / TLE 配置文件随输出目录复制 -->
+    <None Update="satfreq.ini" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="peizhi.ini" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="tle.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="app\app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ffmpeg 解码桥接（RTSP H.264/H.265 取帧）随生成/发布目录复制 -->
+    <Content Include="tools\ffmpeg\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- SSTV 待机测试卡占位图（loose 到 exe 同目录） -->
+    <Content Include="app\sstv_testcard.jpg" Link="sstv_testcard.jpg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- QSSTV-Experimental 外部解码子进程（headless 监听模式）：loose 到输出目录 qsstv\，排除进单文件 bundle；含 GPL COPYING / THIRD_PARTY_LICENSES -->
+    <Content Include="qsstv\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,37 @@
+# 构建产物
+bin/
+obj/
+publish/
+*.exe
+*.dll
+*.pdb
+*.deps.json
+*.runtimeconfig.json
+
+# 第三方/外部运行时（不随源码再分发）
+qsstv/
+tools/
+videos/
+
+# 本地配置（含设备地址、账号、密码、坐标，请勿提交）
+peizhi.ini
+logs/
+*.log
+
+# 探针/测试工程（不进主仓库）
+SstvTest/
+SstvDiag/
+LevelProbe/
+RxEmbedTest/
+
+# 调试截图与临时文件
+dev_*.png
+diag_*.ps1
+diag_*.png
+sound_rec*.png
+sstv_boot*.png
+sstv_*.png
+rxsstv_*.png
+*.bak
+*.bak3*
+*.pyc
