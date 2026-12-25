@@ -40,3 +40,25 @@ OrbitTools 并非标准开源许可证：版权人保留所有权利（All right
 ## 四、许可兼容性说明
 - 本项目主代码采用 MIT，宽松、可再分发；但上述第三方组件各自的许可证优先于本声明，尤其 **OrbitTools 的非商业限制** 与 **QSSTV 的 GPL v3** 需单独遵守。
 - 本声明不构成法律意见；商用或对外大规模分发前，建议逐项对照各许可证原文并咨询专业人士。
+
+## 五、随发布包分发的 GPL/LGPL 义务与源码获取
+
+本项目的 Release 发布包除主程序外，还随附以下独立外部二进制组件（位于 `qsstv/`、`tools/ffmpeg/`）。主程序以独立子进程/外部可执行程序方式调用，未与其静态/动态链接，主代码不构成这些组件的衍生作品；但**随包分发这些二进制本身**仍须履行其对应许可证义务。
+
+### 5.1 随包组件与上游源码入口
+
+| 随包组件 | 许可证 | 上游源码 / 构建入口 |
+| --- | --- | --- |
+| QSSTV-Experimental（`qsstv/`） | GPL v3 | https://github.com/jbdubbs/QSSTV-Experimental ；原始 QSSTV 9.5.11 作者 ON4QZ |
+| ffmpeg（`tools/ffmpeg/ffmpeg.exe` 及运行库） | LGPL 2.1/3 与 GPL 混合 | 官方下载 https://ffmpeg.org/download.html ；源码仓库 https://git.ffmpeg.org/ffmpeg.git |
+| x264 编码库（ffmpeg 构建内，GPL） | GPL | https://code.videolan.org/videolan/x264 |
+| x265 编码库（ffmpeg 构建内，GPL） | GPL | https://bitbucket.org/multicoreware/x265_git |
+
+### 5.2 源码要约（GPL v3 §6）
+
+本发布包未内附上述 GPL/LGPL 组件的完整源码。自本版本发布之日起 **3 年内**，任何获取本发布包的人，均可通过仓库 Issues 联系作者（BH8QYZ），免费获取与本包所分发二进制对应的完整机器可读源码（或提供获取该源码所需的上游提交版本、构建清单与依赖说明）；LGPL 部分允许用户自行替换其运行库。
+
+### 5.3 随包许可文件
+- `qsstv/COPYING`：QSSTV-Experimental 的 GPL v3 全文；
+- `qsstv/THIRD_PARTY_LICENSES.md`：其捆绑 Qt6、FFTW、Hamlib、图像库等许可清单；
+- `tools/ffmpeg/NOTICE.txt`：ffmpeg 许可说明；分发前应补充对应 COPYING / LGPL 文本。
