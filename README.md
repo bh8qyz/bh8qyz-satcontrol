@@ -2,6 +2,8 @@
 
 BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面端，面向个人卫星通联：轨道解算、3D 天图、电台 CAT 直控、云台随动、SSTV 接收、视频监控与通联日志。
 
+> **许可与合规提示**：本项目自有代码为 MIT；但捆绑了仅可非商业使用的 OrbitTools、GPL v3 的 QSSTV-Experimental、LGPL/GPL 混合的 ffmpeg，**整体不满足 OSI 开源定义，不可自由商用**。详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
 ## 功能一览
 
 - **轨道解算**：内置 SGP4 两行根数预报，过顶时间、方位/仰角、距离与多普勒频移
@@ -114,12 +116,14 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 | `app/sstv_testcard.jpg` | SSTV 待机占位测试卡 |
 | `peizhi.example.ini` | 配置模板，复制为 `peizhi.ini` 后填写 |
 
-### 需要自行部署（不随源码分发）
+### 外部组件（不随源码仓库分发）
 
 | 组件 | 放置位置 | 许可 |
 | --- | --- | --- |
 | QSSTV-Experimental 预编译包 | 输出目录 `qsstv/`（`qsstv-experimental.exe` + 运行库 + 许可证） | GPL v3，详见下方说明 |
 | ffmpeg 可执行文件 | 输出目录 `ffmpeg.exe` 或 `tools/ffmpeg/ffmpeg.exe` | LGPL/GPL，按 ffmpeg 许可证 |
+
+> 当前 Release 发布包按打包配置随附预编译的 `qsstv/` 与 `tools/ffmpeg/`；源码仓库本身不含这些二进制（已被 `.gitignore` 排除）。其 GPL/LGPL 分发义务、上游源码入口与源码要约见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 第五节。
 
 ## 开源组件引用：QSSTV-Experimental
 
@@ -148,7 +152,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 
 - 本软件按"外部进程调用"方式使用 QSSTV；如随发布包**整体附带** QSSTV 二进制包，须保留 `qsstv/COPYING` 与 `qsstv/THIRD_PARTY_LICENSES.md`，并在文档中注明解码能力来自 QSSTV-Experimental、上游出处与 GPL v3 许可。
 - QSSTV 内部捆绑组件（Qt6、FFTW、Hamlib、OpenJPEG、libjpeg、libwebp 等）的许可以其包内 `THIRD_PARTY_LICENSES.md` 为准；再次分发前请通读该文件。
-- 本仓库**不包含** QSSTV 二进制包与运行库（已被 `.gitignore` 排除）；使用者需从其上游 Releases 自行下载对应 Windows 版本，放入输出目录 `qsstv/`。
+- 源码仓库本身**不包含** QSSTV 二进制包与运行库（已被 `.gitignore` 排除）；当前 Release 发布包按打包配置随附预编译的 `qsstv/` 与 `tools/ffmpeg/`（GPL/LGPL 义务与源码获取见 THIRD_PARTY_NOTICES.md 第五节）。使用者亦可从上游 Releases 自行下载对应 Windows 版本，放入输出目录 `qsstv/`。
 
 > 摄像头账号密码、观测站经纬度、设备串口号等敏感信息只写在本地 `peizhi.ini`，已被 `.gitignore` 排除，不会提交到公开仓库。
 
@@ -185,6 +189,13 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 ```
 
 发布后把 `qsstv/`、`tools/ffmpeg/` 等外部组件放到输出目录对应位置。
+
+## 合法使用与免责声明
+
+- 本软件为业余无线电辅助工具，使用者须持有合法业余无线电台执照，并在执照核定的频率、功率与操作权限范围内发射；频率表（`satfreq.ini`）仅为参考，实际使用前须核对国家频率划分、转发器占用情况与多普勒频移；**上行频率为 `0` 的卫星仅可接收，不得发射**。
+- 操作发射、设置亚音、触发电台天调等行为的法律后果由操作者自行承担；本软件按"现状（AS IS）"提供，作者不保证其适用于任何设备或场景，亦不承担因违规使用、频率误操作或设备损坏产生的责任。
+- 通联记录（QSO）应按业余无线电规则留存；摄像头/视频监控仅可连接你已获授权的设备，不得用于扫描、破解或访问未授权的网络设备。
+- 观测站经纬度、串口号、摄像头账号密码等敏感信息只保存在本地 `peizhi.ini`，该文件已被 `.gitignore` 排除，请勿上传或随包分发。
 
 ## 许可证与第三方组件
 
