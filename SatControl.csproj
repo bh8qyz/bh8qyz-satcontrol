@@ -11,7 +11,7 @@
     <RootNamespace>SatControl</RootNamespace>
     <AssemblyTitle>BH8QYZ的业余卫星追踪软件</AssemblyTitle>
     <Product>BH8QYZ的业余卫星追踪软件</Product>
-    <Description>BH8QYZ 业余卫星追踪软件（内置 SGP4 轨道解算 / CAT 电台控制 / PELCO-D 云台随动 / 内置 SSTV 解码）</Description>
+    <Description>BH8QYZ 业余卫星追踪软件（SGP4 轨道解算 / CAT 电台控制 / PELCO-D 云台随动 / 外部 QSSTV 子进程 SSTV 解码）</Description>
     <Company>BH8QYZ</Company>
     <!-- 电台/云台均走串口直控（内置 CAT 驱动，不再依赖外置 OmniRig）；保持 x86 以兼容部分 32 位串口库 -->
     <PlatformTarget>x86</PlatformTarget>
@@ -29,7 +29,7 @@
     <!-- SGP4 轨道解算 -->
     <PackageReference Include="Zeptomoby.OrbitTools.Core" Version="2.1.0" />
     <PackageReference Include="Zeptomoby.OrbitTools.Orbit" Version="2.1.0" />
-    <!-- 声卡采集（内置 SSTV 解码 DSP） -->
+    <!-- 声卡采集与电平处理（SSTV 解码由外部 QSSTV 子进程完成） -->
     <PackageReference Include="NAudio" Version="2.2.1" />
   </ItemGroup>
 
