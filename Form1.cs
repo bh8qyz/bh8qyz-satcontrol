@@ -5144,20 +5144,40 @@ namespace SatControl
             lblStatus.Text = _tracker == null ? "初始化中" : string.Format("TLE 数量：{0}", _tracker.TleCount);
         }
 
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            // 关闭不被拦截：二级弹窗与业务逻辑都不应阻止主窗退出
+            e.Cancel = false;
+            base.OnFormClosing(e);
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            timer1?.Stop();
-            SaveConfig();
-            CloseSerial();
-            _sstvTimer?.Stop();
-            _sstvHost?.Stop();
-            _sstvMeter?.Dispose();
-            _rigAnim?.Stop();
-            _simSpec?.Dispose();
-            _simWater?.Dispose();
-            _radio?.Dispose();
-            _video?.Dispose();
+            // 逐项独立回收：单步异常不阻断后续清理，避免串口/子进程/定时器残留导致进程悬挂
+            void Safe(System.Action action)
+            {
+                try { action(); } catch { }
+            }
+
+            Safe(() => timer1?.Stop());
+            Safe(() => SaveConfig());
+            Safe(() => CloseSerial());
+            Safe(() => _gimbalTimer?.Stop());
+            Safe(() => _manualHoldTimer?.Stop());
+            Safe(() => _calibTimer?.Stop());
+            Safe(() => _sstvTimer?.Stop());
+            Safe(() => _sstvHost?.Stop());
+            Safe(() => _sstvMeter?.Dispose());
+            Safe(() => _rigAnim?.Stop());
+            Safe(() => _simSpec?.Dispose());
+            Safe(() => _simWater?.Dispose());
+            Safe(() => _radio?.Dispose());
+            Safe(() => _video?.Dispose());
+
             base.OnFormClosed(e);
+
+            // 兜底：确保消息循环退出，杜绝点关闭后进程残留
+            Safe(() => Application.Exit());
         }
     }
 }
