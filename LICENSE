@@ -1,3 +1,19 @@
+================================================================================
+许可边界说明（请先阅读；以下边界优先于 MIT 条款的泛化表述）
+================================================================================
+
+1. 本 LICENSE 中的 MIT 条款仅覆盖本项目作者（BH8QYZ）自行编写的源代码
+   （不含第三方组件、外部二进制与数据文件）。
+2. 本项目整体捆绑/随附以下许可证相互独立的第三方组件，其条款优先于本项目：
+   - OrbitTools（轨道解算）：仅授权非商业用途，商用须联系作者另行授权；
+   - QSSTV-Experimental（SSTV 解码）：GPL v3；
+   - ffmpeg 及其 x264/x265 等编解码库：LGPL/GPL 混合，以所用构建为准。
+3. 由于含上述非商业限制与 copyleft 组件，本项目不满足 OSI 开源定义，不得
+   表述为可自由商用的 MIT 开源软件；任何商业使用前须逐项取得相应授权。
+4. 各第三方组件的版权、许可证与源码获取方式见 THIRD_PARTY_NOTICES.md。
+
+================================================================================
+
 MIT License
 
 Copyright (c) 2026 BH8QYZ
@@ -21,6 +37,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 NOTE: This project integrates third-party components whose licenses are
-separate and listed in THIRD_PARTY_NOTICES.md. In particular, the bundled
-orbit-tracking library (OrbitTools) is licensed for non-commercial use only;
-see that notice for the applicable restrictions.
+separate and listed in THIRD_PARTY_NOTICES.md. In particular:
+- The bundled orbit-tracking library (OrbitTools) is licensed for non-commercial
+  use only; see that notice for the applicable restrictions.
+- QSSTV-Experimental (GPL v3) and ffmpeg/x264/x265 (LGPL/GPL) are bundled as
+  external binaries; their distribution obligations and source-code offers are
+  described in THIRD_PARTY_NOTICES.md.
