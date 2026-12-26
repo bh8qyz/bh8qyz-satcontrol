@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Reflection;
@@ -19,7 +20,7 @@ namespace SatControl
     public partial class Form1 : Form
     {
         // 测试版序号：每出一次 dev 测试版递增，成品发布前清除
-        private const string AppVersion = "V0.0.2";
+        private const string AppVersion = "V0.0.3";
         private SerialPort _serial;
         private RadioCat _radio;    // 内置电台 CAT 直控（串口直连，替代外置 OmniRig）
         private RoundedGroupBox grpReserved; // 第三行通联日志卡（与上卡等宽）
@@ -42,8 +43,15 @@ namespace SatControl
 
         // 卫星表
         private readonly List<SatelliteEntry> _sats = new List<SatelliteEntry>();
+        /// <summary>自定义中继条目（地面台，无 TLE），持久化到 peizhi.ini [中继] 段。</summary>
+        private readonly List<SatelliteEntry> _relays = new List<SatelliteEntry>();
         private SatelliteEntry _cur;
         private bool _suppressTransp;
+
+        /// <summary>主卡当前星名显示（只读框，样式与上下行频率框一致）+ 选星按钮（新分组选星面板入口）。</summary>
+        private System.Windows.Forms.TextBox lblSatName;
+        private Button btnPickSat;
+        private SatellitePickerForm _pickerDlg;
 
         /// <summary>自定义中继条目主键（无 TLE 的地面中继，频率/亚音由用户填写）。</summary>
         private const string CustomRelayKey = "__CUSTOM__";
@@ -70,6 +78,7 @@ namespace SatControl
         private int _lastRigTxMode = -1;
         private bool _lastSplitOn = false;
         private string _lastCtcss = "";
+        private string _lastRxCtcss = "";
         private string _radioPort = "COM4";
         private int _radioBaud = 38400;
         private RadioProtocol _radioProto = RadioProtocol.Yaesu;
@@ -172,6 +181,8 @@ namespace SatControl
         private string _urlRaw = "";
         private Panel _pnlSky;
         private Sky3DView _sky3D;
+        private Model3DView _rocket3D;
+        private Model3DView _station3D;
         private readonly List<Label> _skyLabels = new List<Label>();
         private RoundedGroupBox _grpRigScreen;
         private Panel _pnlRigScreen;
@@ -441,8 +452,16 @@ namespace SatControl
                     bool primary = IsPrimaryButton(btn.Name);
                     btn.UseVisualStyleBackColor = false;
                     btn.FlatStyle = FlatStyle.Flat;
-                    btn.BackColor = primary ? skin.Accent : skin.ButtonBg;
-                    btn.ForeColor = primary ? Color.White : skin.ButtonText;
+                    if (btn.Name == "btnPickSat")
+                    {
+                        btn.BackColor = Color.FromArgb(56, 130, 220);
+                        btn.ForeColor = Color.White;
+                    }
+                    else
+                    {
+                        btn.BackColor = primary ? skin.Accent : skin.ButtonBg;
+                        btn.ForeColor = primary ? Color.White : skin.ButtonText;
+                    }
                     btn.FlatAppearance.BorderColor = skin.CardBorder;
                     btn.FlatAppearance.BorderSize = 1;
                 }
@@ -958,10 +977,14 @@ namespace SatControl
             Move(lblLat, grpSat, 14, 33); Move(numLat, grpSat, 100, 30, 120);
             Move(lblLon, grpSat, 14, 56); Move(numLon, grpSat, 100, 53, 120);
             Move(lblAlt, grpSat, 14, 79); Move(numAlt, grpSat, 100, 76, 120);
-            Move(lblSat, grpSat, 14, 97); Move(cmbSat, grpSat, 100, 94, 216);
-            Move(lblDown, grpSat, 14, 120); Move(txtDown, grpSat, 100, 117, 216);
-            Move(lblUp, grpSat, 14, 143); Move(txtUp, grpSat, 100, 140, 216);
-            Move(lblCtcss, grpSat, 14, 166); Move(cmbCtcss, grpSat, 100, 163, 120);
+            Move(lblSat, grpSat, 14, 102);
+            cmbSat.Visible = false;
+            EnsureSatPickerControls();
+            Move(lblSatName, grpSat, 100, 99, 122, 19);
+            Move(btnPickSat, grpSat, 228, 99, 88, 19);
+            Move(lblDown, grpSat, 14, 125); Move(txtDown, grpSat, 100, 122, 216);
+            Move(lblUp, grpSat, 14, 148); Move(txtUp, grpSat, 100, 145, 216);
+            Move(lblCtcss, grpSat, 14, 171); Move(cmbCtcss, grpSat, 100, 168, 120);
             Move(btnLoad, grpSat, 14, 194, 92, 26);
             Move(btnTle, grpSat, 114, 194, 92, 26);
             Move(btnSim, grpSat, 214, 194, 92, 26);
@@ -1037,9 +1060,19 @@ namespace SatControl
             grpQth.Visible = false;
             grpGimbal.Visible = false;
             grpRig.Visible = true;
-            grpRig.Text = "待定卡片9";
+            grpRig.Text = "长征运载火箭 3D";
             grpSerial.Visible = true;
-            grpSerial.Text = "待定卡片12";
+            grpSerial.Text = "中国空间站 3D";
+
+            // 两张预留卡各嵌一个可交互三维模型（拖拽旋转 / 滚轮缩放）
+            try
+            {
+                _rocket3D = new Model3DView(ModelKind.Rocket) { Dock = DockStyle.None, BackColor = Color.FromArgb(16, 32, 52) };
+                grpRig.Controls.Add(_rocket3D);
+                _station3D = new Model3DView(ModelKind.Station) { Dock = DockStyle.None, BackColor = Color.FromArgb(16, 32, 52) };
+                grpSerial.Controls.Add(_station3D);
+            }
+            catch { /* GL 上下文不可用时保持空卡 */ }
 
             // 通联日志卡：卡内可编辑表格 + 按钮条（新增 / 删除 / 导出 CSV / 导出 ADIF）
             if (grpReserved == null)
@@ -1733,6 +1766,18 @@ namespace SatControl
             Place(grpReserved, xResv, y3, colW, rigRowH);
             Place(grpSerial, xSerial, y3, colW, rigRowH);
 
+            // 两张模型卡内 3D 视图显式铺满标题槽以下区域（GLControl Dock 不可靠，手动定位）
+            if (_rocket3D != null)
+            {
+                var rp = grpRig.Padding;
+                _rocket3D.SetBounds(rp.Left, rp.Top, grpRig.Width - rp.Left - rp.Right, grpRig.Height - rp.Top - rp.Bottom);
+            }
+            if (_station3D != null)
+            {
+                var sp = grpSerial.Padding;
+                _station3D.SetBounds(sp.Left, sp.Top, grpSerial.Width - sp.Left - sp.Right, grpSerial.Height - sp.Top - sp.Bottom);
+            }
+
             // 电台屏内部：自绘面板占满第三行中栏（底部自造模式排已隐藏，不再预留按钮行）
             int rigPadY = (int)(28 * sY);
             if (_pnlRigScreen != null)
@@ -1796,6 +1841,18 @@ namespace SatControl
 
             // 站点卡内输入框右缘对齐卡片右边距；电台/云台控件已收进二级弹窗，宽度由弹窗布局定
             AlignCardInputs(grpSat, 100, new System.Windows.Forms.Control[] { numLat, numLon, numAlt, cmbSat, txtDown, txtUp, cmbCtcss });
+
+            // 卫星行：名称框 + 选星按钮按卡片可用宽度分配，按钮右缘与上下行输入框对齐
+            if (lblSatName != null && btnPickSat != null)
+            {
+                int satRight = grpSat.Width - (int)(26 * sX);
+                int satIx = (int)(100 * sX);
+                int satGap = (int)(6 * sX);
+                int satBtnW = (int)(92 * sX);
+                int satNameW = Math.Max(60, satRight - satIx - satGap - satBtnW);
+                lblSatName.SetBounds(satIx, lblSatName.Top, satNameW, lblSatName.Height);
+                btnPickSat.SetBounds(satIx + satNameW + satGap, btnPickSat.Top, satBtnW, btnPickSat.Height);
+            }
 
             // 自动回位：置于运动控制卡、「上」按钮上方并水平居中（方框+文字作为整体）
             if (chkAutoRth != null && grpCtrl != null)
@@ -3095,6 +3152,7 @@ namespace SatControl
             _themeKey = Themes.Dark;
 
             LoadFreqOverrides(ini);
+            LoadRelays(ini);
 
             _serialPort = GetIniString(ini, "串口", "端口", "");
             _serialBaud = (int)GetIniDouble(ini, "串口", "波特率", 9600);
@@ -3362,6 +3420,9 @@ namespace SatControl
                     ["台站"] = new[] { "呼号=" + _callSign },
                     ["串口"] = new[] { "端口=" + (cmbPort.SelectedItem ?? ""), "波特率=" + (cmbBaud.SelectedItem ?? "9600") },
                     ["频率覆盖"] = Array.Empty<string>(),
+                    ["中继"] = _relays.Select(r => r.Key + "=" + r.Name + "|" + r.Dir + "|" + r.DownMode + "|" +
+                        r.DownMHz.ToString("F3", CultureInfo.InvariantCulture) + "|" +
+                        r.UpMHz.ToString("F3", CultureInfo.InvariantCulture) + "|" + r.Ctcss + "|" + r.RxCtcss).ToArray(),
                 };
 
                 var keep = new List<string>();
@@ -3404,12 +3465,28 @@ namespace SatControl
             lblStatus.Text = "正在从 Celestrak 拉取星历…";
             try
             {
-                using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) })
+                string text = null;
+                var urls = new[]
                 {
-                    var url = "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle";
-                    var text = await http.GetStringAsync(url);
-                    MergeTle(text);
+                    "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle",
+                    "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle"
+                };
+                Exception lastErr = null;
+                for (int attempt = 0; attempt < urls.Length; attempt++)
+                {
+                    try
+                    {
+                        using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) })
+                        {
+                            http.DefaultRequestHeaders.UserAgent.ParseAdd("SatControl/0.0 (amateur radio tracker)");
+                            text = await http.GetStringAsync(urls[attempt]);
+                            if (!string.IsNullOrWhiteSpace(text) && text.Contains("1 ")) break;
+                        }
+                    }
+                    catch (Exception ex) { lastErr = ex; }
                 }
+                if (text == null) throw lastErr ?? new Exception("无法从 Celestrak 获取星历");
+                MergeTle(text);
                 var tlePath = Path.Combine(Application.StartupPath, "tle.txt");
                 _tracker?.LoadTleFile(tlePath);
                 PredictPasses();
@@ -3419,7 +3496,7 @@ namespace SatControl
             catch (Exception ex)
             {
                 lblStatus.Text = "星历更新失败：" + ex.Message;
-                MessageBox.Show("星历更新失败：" + ex.Message, "更新星历");
+                ShowDarkMessage("更新星历", "星历更新失败：" + ex.Message);
             }
             finally
             {
@@ -3746,6 +3823,41 @@ namespace SatControl
             }
         }
 
+        /// <summary>读取自定义中继（peizhi.ini [中继] 段）：键=名称|方向|模式|下行|上行|发射亚音|接收亚音。</summary>
+        private void LoadRelays(string ini)
+        {
+            _relays.Clear();
+            if (!File.Exists(ini)) return;
+            string sec = null;
+            foreach (var raw in File.ReadAllLines(ini))
+            {
+                var t = raw.Trim();
+                if (t.Length == 0 || t.StartsWith(";") || t.StartsWith("#")) continue;
+                if (t.StartsWith("[") && t.EndsWith("]")) { sec = t.Substring(1, t.Length - 2).Trim(); continue; }
+                if (sec != "中继" || !t.Contains("=")) continue;
+                var k = t.Substring(0, t.IndexOf('=')).Trim();
+                var v = t.Substring(t.IndexOf('=') + 1).Trim();
+                var p = v.Split('|');
+                if (p.Length < 2) continue;
+                var r = new SatelliteEntry
+                {
+                    Key = k,
+                    Name = p[0].Trim(),
+                    Dir = p.Length > 1 ? p[1].Trim() : "",
+                    DownMode = p.Length > 2 ? p[2].Trim() : "FM",
+                    UpMode = p.Length > 2 ? p[2].Trim() : "FM",
+                    DownMHz = p.Length > 3 && double.TryParse(p[3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0,
+                    UpMHz = p.Length > 4 && double.TryParse(p[4].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var u) ? u : 0,
+                    Ctcss = p.Length > 5 ? p[5].Trim() : "",
+                    RxCtcss = p.Length > 6 ? p[6].Trim() : "",
+                    Transponder = "FM",
+                    Note = "自定义中继",
+                    IsRelay = true
+                };
+                _relays.Add(r);
+            }
+        }
+
         private void OnManualFreqChanged(bool down)
         {
             if (_freqEditLock || _cur == null) return;
@@ -3762,6 +3874,7 @@ namespace SatControl
             _lastRigTxFreq = double.NaN;
             _lastRigTxMode = -1;
             _lastCtcss = "";
+            _lastRxCtcss = "";
 
             // 输入过程中只刷新派生显示（频差/电台屏），不回写输入框文本，
             // 避免重写文本框打断正在输入的光标、造成字符错位/乱序。
@@ -3798,6 +3911,7 @@ namespace SatControl
             _lastRigTxFreq = double.NaN;
             _lastRigTxMode = -1;
             _lastCtcss = "";
+            _lastRxCtcss = "";
             RefreshRigDisplay();
             PushManualFreqToRadio();
         }
@@ -3899,18 +4013,7 @@ namespace SatControl
                 }
             }
 
-            // 追加“自定义中继”：地面中继台，无 TLE，上下行频率与发射亚音由用户在界面填写
-            var custom = new SatelliteEntry
-            {
-                Key = CustomRelayKey,
-                Name = "自定义中继",
-                DownMode = "FM",
-                UpMode = "FM",
-                Transponder = "FM",
-                Note = "自定义中继：请填写上下行频率并选择发射亚音"
-            };
-            _sats.Add(custom);
-            cmbSat.Items.Add(custom);
+            // 自定义中继由 _relays 承载（peizhi.ini [中继] 段），不并入卫星表 cmbSat。
 
             // 刷新 TLE 与过境预报
             _tracker?.LoadTleFile(Path.Combine(Application.StartupPath, "tle.txt"));
@@ -3936,7 +4039,12 @@ namespace SatControl
         {
             var baseEntry = cmbSat.SelectedItem as SatelliteEntry;
             if (baseEntry == null) return;
+            ApplyBaseEntry(baseEntry, null);
+        }
 
+        /// <summary>克隆主条目为工作副本并应用指定频道，刷新频道下拉/界面/预报/状态。</summary>
+        private void ApplyBaseEntry(SatelliteEntry baseEntry, SatChannel channel)
+        {
             // 切换卫星：清空上一颗星残留的历史轨迹，图上只保留当前星轨迹
             _skyTrack.Clear();
             _sky3D?.SetHistory(null);
@@ -3955,18 +4063,91 @@ namespace SatControl
                 Inverting = baseEntry.Inverting,
                 Note = baseEntry.Note,
                 Ctcss = baseEntry.Ctcss,
+                RxCtcss = baseEntry.RxCtcss,
+                Dir = baseEntry.Dir,
                 AltChannels = baseEntry.AltChannels
             };
+            if (channel != null) _cur.ApplyChannel(channel);
 
             _suppressTransp = true;
             cmbTransp.Items.Clear();
             foreach (var ch in _cur.AllChannels()) cmbTransp.Items.Add(ch);
-            cmbTransp.SelectedIndex = 0;
+            int idx = 0;
+            if (channel != null) idx = Math.Max(0, _cur.AllChannels().IndexOf(channel));
+            cmbTransp.SelectedIndex = idx;
             _suppressTransp = false;
 
             ApplyChannelToUi();
             PredictPasses();
             UpdateStatus();
+            RefreshSatName();
+        }
+
+        /// <summary>打开分组选星面板（二级弹窗），确认后回填工作副本。</summary>
+        private void OpenSatPicker()
+        {
+            try
+            {
+                if (_pickerDlg != null && !_pickerDlg.IsDisposed)
+                {
+                    if (!_pickerDlg.Visible) _pickerDlg.ShowDialog(this);
+                    return;
+                }
+                var entries = SatListModel.Build(_sats, _relays);
+                _pickerDlg = new SatellitePickerForm(entries, _relays, _cur, _skin ?? Themes.DarkSkin());
+                _pickerDlg.RelaysChanged += SaveConfig;
+                _pickerDlg.Picked += ApplyPicked;
+                _pickerDlg.ShowDialog(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.ToString(), "选星面板打开失败");
+            }
+        }
+
+        private void ApplyPicked(SatListEntry sel)
+        {
+            var baseEntry = _sats.FirstOrDefault(x => string.Equals(x.Key, sel.Key, StringComparison.OrdinalIgnoreCase))
+                         ?? _relays.FirstOrDefault(x => string.Equals(x.Key, sel.Key, StringComparison.OrdinalIgnoreCase));
+            if (baseEntry == null) return;
+            ApplyBaseEntry(baseEntry, sel.Channel);
+        }
+
+        private void RefreshSatName()
+        {
+            if (lblSatName != null) lblSatName.Text = _cur != null && !string.IsNullOrEmpty(_cur.Name) ? _cur.Name : "未选择";
+        }
+
+        private void EnsureSatPickerControls()
+        {
+            var skin = _skin ?? Themes.DarkSkin();
+            if (lblSatName == null)
+            {
+                lblSatName = new System.Windows.Forms.TextBox
+                {
+                    Name = "txtSatName",
+                    ReadOnly = true, BackColor = skin.InputBg, ForeColor = skin.InputText,
+                    BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle,
+                    TextAlign = HorizontalAlignment.Left, AutoSize = false, Cursor = Cursors.Default,
+                    Text = "未选择"
+                };
+                grpSat.Controls.Add(lblSatName);
+            }
+            if (btnPickSat == null)
+            {
+                btnPickSat = new Button
+                {
+                    Name = "btnPickSat",
+                    Text = "选星", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(56, 130, 220),
+                    ForeColor = Color.White, UseVisualStyleBackColor = false, Height = 19,
+                    Padding = new Padding(0, 0, 0, 0), Margin = new Padding(0),
+                    Font = new Font("Microsoft YaHei UI", 9F)
+                };
+                btnPickSat.FlatAppearance.BorderColor = skin.CardBorder;
+                btnPickSat.Click += (s, e) => OpenSatPicker();
+                grpSat.Controls.Add(btnPickSat);
+            }
+            RefreshSatName();
         }
 
         private void CmbTransp_SelectedIndexChanged(object sender, EventArgs e)
@@ -3984,7 +4165,8 @@ namespace SatControl
             if (_suppressTransp || _cur == null) return;
             var sel = cmbCtcss.SelectedItem as string;
             _cur.Ctcss = string.IsNullOrEmpty(sel) || sel == "关闭" ? "" : sel;
-            _lastCtcss = ""; // 触发下次推送把亚音变化写入电台
+            _lastCtcss = "";
+            _lastRxCtcss = ""; // 触发下次推送把亚音变化写入电台
             // 亚音随频率覆盖一并持久化到配置
             _freqOverrides[_cur.Key] = (_cur.DownMHz, _cur.UpMHz, _cur.Ctcss ?? "");
             SaveConfig();
@@ -4000,7 +4182,7 @@ namespace SatControl
             if (_cur == null) return;
             _freqEditLock = true;
             txtDown.Text = _cur.DownMHz.ToString("F3");
-            bool isCustom = _cur.Key == CustomRelayKey;
+            bool isCustom = _cur.IsRelay;
             txtUp.Text = _cur.UpMHz > 0 ? _cur.UpMHz.ToString("F3") : (isCustom ? "0.000" : "—（仅下行）");
             lblMode.Text = string.Format("{0}/{1}{2}",
                 _cur.DownMode, _cur.UpMode, _cur.Inverting ? " · 倒相" : "");
@@ -4020,6 +4202,7 @@ namespace SatControl
             _lastRigTxFreq = double.NaN;
             _lastRigTxMode = -1;
             _lastCtcss = "";
+            _lastRxCtcss = "";
             RefreshRigDisplay();
 
             // 已连接电台时切换后立即把频率推给电台，不必等下一个轮询周期（地平线下按基准频率）
@@ -4688,6 +4871,7 @@ namespace SatControl
                         _lastRigTxMode = -1;
                         _lastSplitOn = false;
                         _lastCtcss = "";
+            _lastRxCtcss = "";
                         bool hasTx = _cur.UpMHz > 0;
                         Doppler(_cur.DownMHz, _satVel, _satEl >= 0, out var rxHz, out _);
                         double txHz = 0;
@@ -4725,6 +4909,7 @@ namespace SatControl
             _lastRigTxMode = -1;
             _lastSplitOn = false;
             _lastCtcss = "";
+            _lastRxCtcss = "";
             _radioStatus = string.IsNullOrEmpty(reason) ? "未连接" : reason;
             RefreshScreenModes(true);
             _pnlRigScreen?.Invalidate();
@@ -4828,6 +5013,14 @@ namespace SatControl
                 {
                     _radio.SetCtcssEnc(ct);
                     _lastCtcss = ct;
+                }
+
+                // 接收解亚音（中继下行解码）：仅中继条目可能带；空串即关闭
+                string rct = (_cur.RxCtcss ?? "").Trim();
+                if (rct != _lastRxCtcss)
+                {
+                    _radio.SetCtcssDec(rct);
+                    _lastRxCtcss = rct;
                 }
             }
             catch (Exception ex)

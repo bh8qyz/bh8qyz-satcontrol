@@ -44,6 +44,12 @@ namespace SatControl
         public string Note = "";
         /// <summary>CTCSS/PL 亚音频率（Hz），无则为空。</summary>
         public string Ctcss = "";
+        /// <summary>接收解亚音（中继下行 CTCSS，电台接收端解码），仅自定义中继可能有；无则为空。</summary>
+        public string RxCtcss = "";
+        /// <summary>频段方向标签（V/U、U/V、V/V、UHF、VHF、400M、GEO 等）；卫星由派生规则补，中继由用户填写。</summary>
+        public string Dir = "";
+        /// <summary>是否自定义中继（地面台，无 TLE）。</summary>
+        public bool IsRelay = false;
 
         /// <summary>附加频道（不含默认频道）。</summary>
         public List<SatChannel> AltChannels = new List<SatChannel>();
@@ -73,6 +79,7 @@ namespace SatControl
             if (p.Length >= 7) e.Inverting = IsTrue(p[6]);
             if (p.Length >= 8) e.Note = p[7].Trim();
             if (p.Length >= 9) e.Ctcss = p[8].Trim();
+            if (p.Length >= 10) e.RxCtcss = p[9].Trim();
 
             // 备注里写了亚音时自动补到 CTCSS 字段（兼容 "67Hz"、"CTCSS 67Hz"、"PL 88.5Hz" 等写法）
             if (string.IsNullOrEmpty(e.Ctcss))

@@ -484,7 +484,42 @@ namespace SatControl.Control
         }
 
         /// <summary>
-        /// 给 VFO-B（发射 VFO）写模式。CI-V 下用命令 26 直接写“未选中 VFO”，不切当前 VFO；
+        /// 设置接收解亚音（电台接收端 CTCSS 解码 / 静噪）。入参为 CTCSS Hz 字符串；为空/0 或识别不到编号时关闭。
+        /// Yaesu：CT01（ENC/DEC，手册无纯 DEC 选项）；CI-V：1B 01 写音调频率，16 43 开/关 Tone squelch。
+        /// </summary>
+        public bool SetCtcssDec(string ctcssHz)
+        {
+            lock (_lock)
+            {
+                if (!Connected) return false;
+                if (IsCiv) return CivSetCtcssDec(ctcssHz);
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(ctcssHz)
+                        || !double.TryParse(ctcssHz.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var hz)
+                        || hz <= 0)
+                    {
+                        Send("CT00;"); // 关闭 CTCSS
+                        return true;
+                    }
+
+                    int idx = CtcssIndex(hz);
+                    if (idx < 0)
+                    {
+                        Send("CT00;"); // 识别不到的亚音频率，关闭而非乱设
+                        return true;
+                    }
+                    Send(string.Format(CultureInfo.InvariantCulture, "CN00{0:000};", idx));
+                    Send("CT01;"); // P1=0 固定, P2=1 CTCSS ENC/DEC（解码）
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    LastError = ex.Message;
+                    return false;
+                }
+            }
+        }
         /// 非 CI-V（Yaesu）MD 只作用于 MAIN(RX)，故先 SV 交换把 B 切到 MAIN，写模式后再 SV 换回。
         /// </summary>
         public bool SetModeB(string mode)
@@ -1252,6 +1287,41 @@ namespace SatControl.Control
                 byte b3 = (byte)((d1 << 4) | d01);
                 CivWriteRead(new byte[] { 0x1B, 0x00, 0x00, b2, b3 });
                 CivWriteRead(new byte[] { 0x16, 0x42, 0x01 }); // Repeater tone 发射亚音编码
+                return true;
+            }
+            catch (Exception ex) { LastError = ex.Message; return false; }
+        }
+
+        /// <summary>CI-V 接收解亚音（CTCSS Tone squelch）：1B 01 写音调频率，16 43 01 开 / 00 关。</summary>
+        private bool CivSetCtcssDec(string ctcssHz)
+        {
+            try
+            {
+                double hz = 0;
+                bool off = string.IsNullOrWhiteSpace(ctcssHz)
+                    || !double.TryParse(ctcssHz.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out hz)
+                    || hz <= 0;
+                if (off)
+                {
+                    CivWriteRead(new byte[] { 0x16, 0x43, 0x00 }); // 关 Tone squelch
+                    return true;
+                }
+                int idx = CtcssIndex(hz);
+                if (idx < 0)
+                {
+                    CivWriteRead(new byte[] { 0x16, 0x43, 0x00 }); // 识别不到频率，关闭而非乱设
+                    return true;
+                }
+                double tone = CtcssTable[idx];
+                int v = (int)Math.Round(tone * 10); // 0.1 Hz 单位
+                int d01 = v % 10;
+                int d1 = (v / 10) % 10;
+                int d10 = (v / 100) % 10;
+                int d100 = (v / 1000) % 10;
+                byte b2 = (byte)((d100 << 4) | d10);
+                byte b3 = (byte)((d1 << 4) | d01);
+                CivWriteRead(new byte[] { 0x1B, 0x01, 0x00, b2, b3 });
+                CivWriteRead(new byte[] { 0x16, 0x43, 0x01 }); // Tone squelch 接收解码
                 return true;
             }
             catch (Exception ex) { LastError = ex.Message; return false; }
