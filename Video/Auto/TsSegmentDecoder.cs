@@ -49,6 +49,7 @@ namespace SatControl.Video.Auto
         public Action<string> Log = delegate { };
         public int Frames;
         public int Segments;
+        public int DroppedSegments;    // 追帧丢弃的旧段数（解码跟不上时只保留最新一段）
         public int LastWidth, LastHeight;
         public int LastLagMs;          // 当前播出的这一帧距它到达本机的时间差（端到端延迟）
         public string LastError;
@@ -59,6 +60,8 @@ namespace SatControl.Video.Auto
         public int FrameIntervalMs = 66;
         /// <summary>允许的最大播放延迟（毫秒）：超过就跳掉段开头那几帧，把延迟压回这个值以内。</summary>
         public int TargetLagMs = 7000;
+        /// <summary>待解码队列上限：解码跟不上时只留最新的一段，直接丢旧的（追帧，避免越拖越远）。</summary>
+        public int MaxQueuedSegments = 1;
 
         public TsSegmentDecoder(string dir)
         {
@@ -108,8 +111,28 @@ namespace SatControl.Video.Auto
                 _segFrames++;
                 _curTimes.Add(now);
 
-                if (closed != null) { _ready.Enqueue(closed); Monitor.PulseAll(_gate); }
+                if (closed != null) EnqueueLocked(closed);
             }
+        }
+
+        /// <summary>入队并按上限裁掉最旧的段（调用方必须已持有 _gate）。</summary>
+        private void EnqueueLocked(SegJob job)
+        {
+            _ready.Enqueue(job);
+            int dropped = 0;
+            int cap = MaxQueuedSegments < 1 ? 1 : MaxQueuedSegments;
+            while (_ready.Count > cap)
+            {
+                var old = _ready.Dequeue();
+                try { File.Delete(old.Path); } catch { }
+                dropped++;
+            }
+            if (dropped > 0)
+            {
+                DroppedSegments += dropped;
+                Log("解码跟不上，追帧丢弃 " + dropped + " 段（只留最新一段）");
+            }
+            Monitor.PulseAll(_gate);
         }
 
         /// <summary>强制收尾当前段（重连、断流后用），避免把新会话的帧接到旧段里。</summary>
@@ -126,7 +149,7 @@ namespace SatControl.Video.Auto
                     _curPath = null;
                     _segFrames = 0;
                     _curTimes.Clear();
-                    if (closed != null) { _ready.Enqueue(closed); Monitor.PulseAll(_gate); }
+                    if (closed != null) EnqueueLocked(closed);
                 }
             }
         }

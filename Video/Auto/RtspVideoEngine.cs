@@ -29,12 +29,17 @@ namespace SatControl.Video.Auto
         private int _failStreak;          // 连续「一次会话内一帧都没出」的次数
         private DateTime _connectedUtc = DateTime.MinValue;
         private DateTime _lastAuUtc = DateTime.MinValue;
+        private DateTime _lostUtc = DateTime.MinValue;   // 本次中断起始时刻（用于恢复后报告中断时长）
         private long _framesSinceConnect;
 
         /// <summary>状态一行提示（界面 lblVideoNote 用）。</summary>
         public Action<string> Status = delegate { };
         /// <summary>最新一帧（调用方负责释放）。</summary>
         public Action<Bitmap> Frame = delegate { };
+
+        private void Report(string msg) { try { Status(msg); } catch { } }
+
+        private void Note(string msg) { try { SatControl.Log.Status("video", msg); } catch { } }
 
         public int Width, Height;
         public long Frames;
@@ -55,6 +60,8 @@ namespace SatControl.Video.Auto
 
         public string CurrentUrl { get { return _urls[_urlIdx]; } }
         public int UrlCount { get { return _urls.Length; } }
+        /// <summary>追帧丢弃的旧段数（解码跟不上时只留最新一段）。</summary>
+        public int Dropped { get { var s = _seg; return s == null ? 0 : s.DroppedSegments; } }
 
         public RtspVideoEngine(string primaryUrl, string altUrl, string user, string pwd, string segDir)
         {
@@ -102,7 +109,7 @@ namespace SatControl.Video.Auto
                 try
                 {
                     var c = new RtspClient(_urls[_urlIdx], _user, _pwd);
-                    c.Log = m => Status(m);
+                    c.Log = m => Note(m);
                     c.AccessUnit = au => Feed(au);
                     _client = c;
                     c.Start();
@@ -112,19 +119,23 @@ namespace SatControl.Video.Auto
                         Thread.Sleep(150);
                         if (!c.Running)
                         {
-                            Status("RTSP 会话已结束");
+                            Report("RTSP 会话已结束");
+                            Note("RTSP 会话已结束");
                             break;
                         }
                         _lastAuUtc = c.LastAuUtc;
                         if (c.LastAuUtc == DateTime.MinValue && (DateTime.UtcNow - startedUtc).TotalSeconds > 8)
                         {
-                            Status("8 秒未收到任何媒体包，判定会话失败，重连");
+                            Report("8 秒未收到任何媒体包，判定会话失败，重连");
+                            Note("8 秒无媒体包，判定会话失败（url=" + Sanitize(_urls[_urlIdx]) + "）");
                             c.Abort();
                             break;
                         }
                         if (c.LastAuUtc != DateTime.MinValue && (DateTime.UtcNow - c.LastAuUtc).TotalSeconds > 3)
                         {
-                            Status("超过 3 秒无图像，判定断流，重连");
+                            Report("超过 3 秒无图像，判定断流，重连");
+                            Note(string.Format("超过 3 秒无图像，判定断流（距上一包 {0:0.0}s）",
+                                (DateTime.UtcNow - c.LastAuUtc).TotalSeconds));
                             c.Abort();
                             break;
                         }
@@ -134,11 +145,13 @@ namespace SatControl.Video.Auto
                 }
                 catch (Exception ex)
                 {
-                    Status("RTSP 会话异常：" + ex.Message);
+                    Report("RTSP 会话异常：" + ex.Message);
+                    Note("RTSP 会话异常：" + ex.Message);
                 }
                 try { if (_seg != null) _seg.ForceNewSegment(); } catch { }
 
                 if (!_running) break;
+                if (_lostUtc == DateTime.MinValue) _lostUtc = DateTime.UtcNow;
 
                 // 主通道连续两次连不上（一帧都没出）→ 切备用通道
                 if (healthy) _failStreak = 0; else _failStreak++;
@@ -146,13 +159,16 @@ namespace SatControl.Video.Auto
                 {
                     _urlIdx = (_urlIdx + 1) % _urls.Length;
                     _failStreak = 0;
-                    Status("主通道无信号，切换备用通道：" + Sanitize(_urls[_urlIdx]));
+                    Report("主通道无信号，已切备用通道");
+                    Note("切换备用通道：" + Sanitize(_urls[_urlIdx]));
                     Thread.Sleep(300);
                 }
                 else
                 {
                     Reconnects++;
-                    Status("RTSP 中断，0.8 秒后自动重连…");
+                    double lost = (DateTime.UtcNow - _lostUtc).TotalSeconds;
+                    Report(string.Format("RTSP 中断，正在重连…（已 {0:0.0} 秒）", lost));
+                    Note(string.Format("RTSP 中断，第 {0} 次重连（已中断 {1:0.0}s）", Reconnects, lost));
                     Thread.Sleep(800);
                 }
             }
@@ -165,7 +181,7 @@ namespace SatControl.Video.Auto
             var seg = _seg;
             if (seg == null) return;
             try { seg.Feed(au, Splitters.HasIdr(au)); }
-            catch (Exception ex) { Status("封装异常：" + ex.Message); }
+            catch (Exception ex) { Report("封装异常：" + ex.Message); Note("封装异常：" + ex.Message); }
         }
 
         /// <summary>把解码线程解出的最新帧搬到界面。</summary>
@@ -187,7 +203,14 @@ namespace SatControl.Video.Auto
                 Width = bmp.Width;
                 Height = bmp.Height;
                 if (first)
-                    Status("视频已连接（" + bmp.Width + "x" + bmp.Height + "，自研解码）");
+                    Report("视频已连接（" + bmp.Width + "x" + bmp.Height + "，自研解码）");
+                if (_lostUtc != DateTime.MinValue)
+                {
+                    double lost = (DateTime.UtcNow - _lostUtc).TotalSeconds;
+                    _lostUtc = DateTime.MinValue;
+                    Report(string.Format("视频已恢复（中断 {0:0.0} 秒）", lost));
+                    Note(string.Format("视频恢复，中断 {0:0.0}s，累计重连 {1} 次，追帧丢弃 {2} 段", lost, Reconnects, Dropped));
+                }
                 try { Frame(bmp); } catch { try { bmp.Dispose(); } catch { } }
             }
         }

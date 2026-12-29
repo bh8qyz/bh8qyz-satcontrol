@@ -44,6 +44,9 @@ namespace SatControl.Sstv
         /// <summary>保留项：沿用“降噪副本”设置项，内建解码器固定开启自动色阶。</summary>
         public bool CleanCopy { get; set; } = false;
 
+        /// <summary>自动增益（自动色阶）：默认开，可在「SSTV 设置」里关掉后按原始电平出图。</summary>
+        public bool AutoLevel { get; set; } = true;
+
         public string LastError { get; private set; } = "";
         public string[] LogSnapshot { get { lock (_log) return _log.ToArray(); } }
 
@@ -147,7 +150,7 @@ namespace SatControl.Sstv
             }
 
             var forced = string.IsNullOrWhiteSpace(Mode) ? null : SstvModes.ByName(Mode);
-            var decoder = new LiveDecoder(audio.SampleRate, forced, true, _saveDir);
+            var decoder = new LiveDecoder(audio.SampleRate, forced, AutoLevel, _saveDir);
             decoder.FrameReady += OnFrameReady;
             decoder.Status += s => Log(s);
             decoder.Start();

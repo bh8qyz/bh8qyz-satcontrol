@@ -331,12 +331,16 @@ namespace SatControl.Sstv
             {
                 double lineSec = _lineSec;
                 double t0 = _grid[_rowCursor];
-                D($"row={_rowCursor}/{_H} avail={avail:F3} t0={t0:F3} period={lineSec * 1000:F2}ms");
-                if (t0 + nominal * 1.05 > avail - 0.01) break;
+                // 斜切校正：实测行周期相对于标称的比值，行内各段按时基比例缩放，竖线不再被拉歪
+                double rowScale = nominal > 0 ? lineSec / nominal : 1.0;
+                if (rowScale < 0.97) rowScale = 0.97;
+                if (rowScale > 1.03) rowScale = 1.03;
+                D($"row={_rowCursor}/{_H} avail={avail:F3} t0={t0:F3} period={lineSec * 1000:F2}ms scale={rowScale:F4}");
+                if (t0 + nominal * rowScale * 1.05 > avail - 0.01) break;
 
-                var f = Slice(t0 - 0.005, t0 + nominal * 1.05 + 0.01, out double actual);
+                var f = Slice(t0 - 0.005, t0 + nominal * rowScale * 1.05 + 0.01, out double actual);
                 if (f.Length < 32) break;
-                SstvDecoderEngine.DecodeRow(f, _fs, t0 - actual, _mode, _planes, _rowCursor, _W, _isCb, _found, _scratch, _bad);
+                SstvDecoderEngine.DecodeRow(f, _fs, t0 - actual, _mode, _planes, _rowCursor, _W, _isCb, _found, _scratch, _bad, rowScale);
                 _rowCursor++;
 
                 // 下一行起点：先在预测位置附近找同步；找不到就放宽到半个行周期（丢样/时基漂移的兜底）

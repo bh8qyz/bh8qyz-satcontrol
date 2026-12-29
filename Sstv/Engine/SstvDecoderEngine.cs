@@ -21,7 +21,7 @@ namespace SatControl.Sstv
         // 通道编号：0=R 1=G 2=B 3=Cr 4=Cb 5=Y 6=Robot36 隔行色差
         private const int CH_R = 0, CH_G = 1, CH_B = 2, CH_CR = 3, CH_CB = 4, CH_Y = 5, CH_R36 = 6;
 
-        public static DecodeResult Decode(string wavPath, SstvMode forcedMode, IProgress<int> progress = null, CancellationToken ct = default, bool autoLevel = true)
+        public static DecodeResult Decode(string wavPath, SstvMode forcedMode, IProgress<int> progress = null, CancellationToken ct = default, bool autoLevel = true, bool slantCorrect = true)
         {
             var log = new StringBuilder();
 
@@ -72,7 +72,8 @@ namespace SatControl.Sstv
             if (mode == null)
                 mode = GuessModeByLinePeriod(syncRuns, duration, log);
 
-            var lineStarts = BuildLineGrid(syncRuns, scanFrom, mode, log);
+            var lineStarts = BuildLineGrid(syncRuns, scanFrom, mode, log, out double lineScale);
+            if (!slantCorrect) lineScale = 1.0;
             ct.ThrowIfCancellationRequested();
             progress?.Report(35);
 
@@ -92,9 +93,9 @@ namespace SatControl.Sstv
                 ct.ThrowIfCancellationRequested();
                 double t0 = lineStarts[row];
                 // 整行音频都必须在文件里，否则末几行只会解出噪声（留 2ms 容差）
-                if ((t0 + mode.LineMs / 1000.0) * fs >= x.Length + 0.002 * fs) break;
+                if ((t0 + mode.LineMs / 1000.0 * lineScale) * fs >= x.Length + 0.002 * fs) break;
 
-                DecodeRow(freq, fs, t0, mode, planes, row, W, chromaIsCb, chromaFound, scratch, rowBad);
+                DecodeRow(freq, fs, t0, mode, planes, row, W, chromaIsCb, chromaFound, scratch, rowBad, lineScale);
                 decodedRows++;
                 if ((row & 15) == 0) progress?.Report(35 + 50 * row / H);
             }
@@ -124,23 +125,27 @@ namespace SatControl.Sstv
         /// <summary>解一行。实时解码与整段解码共用这一份。</summary>
         internal static void DecodeRow(float[] freq, int fs, double t0, SstvMode mode,
             float[][] planes, int row, int W, bool[] chromaIsCb, bool[] chromaFound, float[] scratch,
-            bool[] rowBad = null)
+            bool[] rowBad = null, double rowScale = 1.0)
         {
+            // rowScale = 实测行周期 / 标称行周期。收发两端采样时钟偏差会让整行内容被拉长/压缩，
+            // 表现就是画面沿一个方向斜切（竖线歪成斜线）；按实测比例缩放行内各段起止时间即可校正。
+            if (rowScale < 0.9) rowScale = 0.9;
+            if (rowScale > 1.1) rowScale = 1.1;
             if (mode.Robot36)
             {
-                SampleBlock(freq, fs, t0 + 0.0120, 0.088, W, planes[CH_Y], row, W, scratch);
+                SampleBlock(freq, fs, t0 + 0.0120 * rowScale, 0.088 * rowScale, W, planes[CH_Y], row, W, scratch);
                 // 4.5ms 隔断：1500Hz（黑）= R-Y，2300Hz（白）= B-Y
-                float sep = FmDemod.Median(freq, (int)((t0 + 0.1002) * fs), (int)(0.0035 * fs), scratch);
+                float sep = FmDemod.Median(freq, (int)((t0 + 0.1002 * rowScale) * fs), (int)(0.0035 * rowScale * fs), scratch);
                 chromaIsCb[row] = sep > 1900f;
                 chromaFound[row] = true;
-                SampleBlock(freq, fs, t0 + 0.1060, 0.044, W, planes[CH_R36], row, W, scratch);
+                SampleBlock(freq, fs, t0 + 0.1060 * rowScale, 0.044 * rowScale, W, planes[CH_R36], row, W, scratch);
 
                 if (rowBad != null)
                 {
                     // 分隔音只可能是 1500 或 2300；落在两者之间（或掉到 1200 同步、或高到噪声）
                     // 说明这一行采到的是别的东西，标成坏行，后面按邻行插值补掉。
                     bool okSep = (sep >= 1350f && sep <= 1700f) || sep >= 2150f;
-                    float yMean = FmDemod.Median(freq, (int)((t0 + 0.014) * fs), (int)(0.070 * fs), scratch);
+                    float yMean = FmDemod.Median(freq, (int)((t0 + 0.014 * rowScale) * fs), (int)(0.070 * rowScale * fs), scratch);
                     bool okY = yMean >= 1350f && yMean <= 2450f;
                     if (!okSep || !okY) rowBad[row] = true;
                 }
@@ -149,18 +154,18 @@ namespace SatControl.Sstv
             {
                 foreach (var b in mode.Blocks)
                 {
-                    double s = t0 + b.StartMs / 1000.0;
+                    double s = t0 + b.StartMs * rowScale / 1000.0;
                     if (b.Ch == CH_CR || b.Ch == CH_CB)
                     {
                         float[] half = new float[b.Px];
-                        SampleBlock(freq, fs, s, b.LenMs / 1000.0, b.Px, half, 0, b.Px, scratch);
+                        SampleBlock(freq, fs, s, b.LenMs * rowScale / 1000.0, b.Px, half, 0, b.Px, scratch);
                         float[] dst = planes[b.Ch == CH_CR ? CH_CR : CH_CB];
                         for (int i = 0; i < W; i++)
                             dst[row * W + i] = half[Math.Min(b.Px - 1, i * b.Px / W)];
                     }
                     else
                     {
-                        SampleBlock(freq, fs, s, b.LenMs / 1000.0, b.Px, planes[b.Ch], row, W, scratch);
+                        SampleBlock(freq, fs, s, b.LenMs * rowScale / 1000.0, b.Px, planes[b.Ch], row, W, scratch);
                     }
                 }
             }
@@ -480,11 +485,13 @@ namespace SatControl.Sstv
             return list;
         }
 
-        /// <summary>用同步脉冲建立每行的起始时间，逐行就近校正，避免误差累积。</summary>
-        private static double[] BuildLineGrid(List<SyncRun> runs, double from, SstvMode mode, StringBuilder log)
+        /// <summary>用同步脉冲建立每行的起始时间，逐行就近校正，避免误差累积。
+        /// lineScale 输出实测行周期/标称行周期，供行内时基缩放（斜切校正）使用。</summary>
+        private static double[] BuildLineGrid(List<SyncRun> runs, double from, SstvMode mode, StringBuilder log, out double lineScale)
         {
             int H = mode.Height;
             double lineT = mode.LineMs / 1000.0;
+            lineScale = 1.0;
             var starts = new double[H];
             double tol = lineT * 0.08 + 0.002;
 
@@ -546,6 +553,7 @@ namespace SatControl.Sstv
             // 拟合出的周期离标称太远说明对齐点里混了噪声，退回标称周期
             if (b < lineT * 0.94 || b > lineT * 1.06 || double.IsNaN(b)) b = lineT;
             if (double.IsNaN(a)) a = bestStart;
+            lineScale = b / lineT;      // 斜切校正系数
 
             if (Math.Abs(b - lineT) > 0.00002)
                 log.AppendLine($"行周期拟合：{b * 1000:F2}ms（标称 {mode.LineMs:F2}ms，用了 {used} 个同步点）");
@@ -575,6 +583,13 @@ namespace SatControl.Sstv
             {
                 double shift = from - starts[0];
                 for (int k = 0; k < H; k++) starts[k] += shift;
+            }
+            // 斜切系数：优先用最小二乘拟合的周期；拟合不可靠（同步点少/被钳回标称）时，
+            // 改用逐行重锚后的首尾斜率，仍然是真实行周期的估计。
+            if (used < 8 || Math.Abs(b - lineT) < 0.00002)
+            {
+                double slope = (starts[H - 1] - starts[0]) / Math.Max(1, H - 1);
+                if (slope > lineT * 0.94 && slope < lineT * 1.06) lineScale = slope / lineT;
             }
             return starts;
         }

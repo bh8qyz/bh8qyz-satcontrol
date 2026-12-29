@@ -20,7 +20,7 @@ namespace SatControl
     public partial class Form1 : Form
     {
         // 测试版序号：每出一次 dev 测试版递增，成品发布前清除
-        private const string AppVersion = "V0.0.6";
+        private const string AppVersion = "V0.0.7";
         private SerialPort _serial;
         private RadioCat _radio;    // 内置电台 CAT 直控（串口直连，替代外置 OmniRig）
         private RoundedGroupBox grpReserved; // 第三行通联日志卡（与上卡等宽）
@@ -174,11 +174,13 @@ namespace SatControl
         private string _sstvMode = "";        // 空 = 自动检测
         private int _sstvMinComplete = 50;
         private bool _sstvCleanCopy = false;
+        private bool _sstvAutoLevel = true;      // 自动增益/自动色阶，默认开
 
         // 多普勒实时频移（Hz）
         private double _fdDownHz, _fdUpHz;
         private const double LightSpeed = 299792458.0;
         private VideoMonitor _video;
+        private bool _videoAutoConnect;      // 启动软件时是否自动连接视频（peizhi.ini [视频] 自动连接）
         private string _urlRaw = "";
         private Panel _pnlSky;
         private Sky3DView _sky3D;
@@ -2090,6 +2092,7 @@ namespace SatControl
                 txtVideoUrl.Text = GetIniString(vini, "视频", "地址", "");
                 txtVideoUser.Text = GetIniString(vini, "视频", "用户", "");
                 txtVideoPwd.Text = GetIniString(vini, "视频", "密码", "");
+                _videoAutoConnect = GetIniString(vini, "视频", "自动连接", "否") == "是";
                 cmbVideoSrc.SelectedIndex = 0;
             }
             else
@@ -2097,6 +2100,7 @@ namespace SatControl
                 txtVideoUrl.Text = "";
                 txtVideoUser.Text = "";
                 txtVideoPwd.Text = "";
+                _videoAutoConnect = false;
                 cmbVideoSrc.SelectedIndex = 0;
             }
 
@@ -2110,6 +2114,26 @@ namespace SatControl
             };
 
             // 默认断开：启动时不自动取流，需要时由设备连接卡「连接」手动连接
+            // 例外：「视频设置」里勾了「启动时自动连接视频」才在窗体显示后自动连一次
+            if (_videoAutoConnect)
+            {
+                var tAuto = new System.Windows.Forms.Timer { Interval = 1500 };
+                tAuto.Tick += async (s, e) =>
+                {
+                    tAuto.Stop();
+                    tAuto.Dispose();
+                    try
+                    {
+                        if (!this.Visible) return;
+                        if (string.IsNullOrWhiteSpace(_urlRaw)) return;
+                        if (_video == null || _video.Connected) return;
+                        Log.Info("[video] 按设置自动连接");
+                        await ToggleVideoAsync();
+                    }
+                    catch (Exception ex) { Log.Error("[video] 自动连接失败", ex); }
+                };
+                tAuto.Start();
+            }
         }
 
         private Task ToggleVideoAsync()
@@ -2147,6 +2171,7 @@ namespace SatControl
                 keep.Add("地址=" + _urlRaw);
                 keep.Add("用户=" + txtVideoUser.Text.Trim());
                 keep.Add("密码=" + txtVideoPwd.Text);
+                keep.Add("自动连接=" + (_videoAutoConnect ? "是" : "否"));
                 File.WriteAllLines(ini, keep);
             }
             catch { }
@@ -2194,6 +2219,38 @@ namespace SatControl
             P(lblVideoPwd, 210, 82); P(txtVideoPwd, 250, 79, 90, 24);
             P(chkVideoStamp, 10, 116);
 
+            // 启动时自动连接（默认关，写回 peizhi.ini [视频] 自动连接）
+            var chkAuto = new CheckBox
+            {
+                Text = "启动时自动连接",
+                AutoSize = true,
+                Checked = _videoAutoConnect,
+                ForeColor = _skin != null ? _skin.Text : Color.FromArgb(230, 236, 244)
+            };
+            P(chkAuto, 168, 117);
+            chkAuto.CheckedChanged += (s, e) => _videoAutoConnect = chkAuto.Checked;
+
+            var btnShot = new Button
+            {
+                Text = "立即抓拍",
+                Location = new Point((int)(10 * d), (int)(152 * d)),
+                Size = new Size((int)(90 * d), (int)(26 * d))
+            };
+            btnShot.Click += (s, e) =>
+            {
+                try
+                {
+                    var name = DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".jpg";
+                    var path = Path.Combine(VideoMonitor.ShotsDir(), name);
+                    bool ok = _video != null && _video.Snapshot(path);
+                    Log.Info("[video] 抓拍 " + (ok ? "成功 " : "失败（无画面）") + path);
+                    if (lblVideoNote != null && !lblVideoNote.IsDisposed)
+                        lblVideoNote.Text = ok ? "已抓拍保存：video\\shots\\" + name : "当前无画面，抓拍失败";
+                }
+                catch (Exception ex) { Log.Error("[video] 抓拍异常", ex); }
+            };
+            panel.Controls.Add(btnShot);
+
             var btnOk = new Button { Text = "确定", Location = new Point((int)(150 * d), (int)(152 * d)), Size = new Size((int)(80 * d), (int)(26 * d)) };
             var btnCancel = new Button { Text = "取消", Location = new Point((int)(240 * d), (int)(152 * d)), Size = new Size((int)(80 * d), (int)(26 * d)) };
             btnOk.Click += (s, e) => { SaveVideoConfig(); dlg.Hide(); };
@@ -2219,6 +2276,7 @@ namespace SatControl
                 _sstvMode = GetIniString(ini, "SSTV", "模式", _sstvMode);
                 _sstvMinComplete = (int)GetIniDouble(ini, "SSTV", "完整度", _sstvMinComplete);
                 _sstvCleanCopy = GetIniString(ini, "SSTV", "降噪副本", "否") == "是";
+                _sstvAutoLevel = GetIniString(ini, "SSTV", "自动增益", "是") == "是";
                 _txOutName = GetIniString(ini, "SSTV", "发射设备", _txOutName);
                 // 记录里带型号前缀：两台电台的声卡同名，换机后不能沿用上一台的设备名
                 if (!string.IsNullOrEmpty(_txOutName) && _txOutName.Contains("|"))
@@ -2255,6 +2313,7 @@ namespace SatControl
                 keep.Add("模式=" + _sstvMode);
                 keep.Add("完整度=" + _sstvMinComplete);
                 keep.Add("降噪副本=" + (_sstvCleanCopy ? "是" : "否"));
+                keep.Add("自动增益=" + (_sstvAutoLevel ? "是" : "否"));
                 keep.Add("发射设备=" + (_rigModel ?? "") + "|" + _txOutName);
                 keep.Add("发射模式=" + _txModeName);
                 keep.Add("发射电平=" + _txLevel);
@@ -2333,16 +2392,26 @@ namespace SatControl
                 Checked = _sstvCleanCopy
             };
 
+            var chkGain = new CheckBox
+            {
+                Text = "自动增益（自动色阶）",
+                Left = (int)(108 * d),
+                AutoSize = true,
+                ForeColor = skin.Text,
+                Checked = _sstvAutoLevel
+            };
+
             int y = 18;
             lblDev.Top = (int)(y * d); cboDev.Top = (int)(y * d); y += 38;
             lblMode.Top = (int)(y * d); cboMode.Top = (int)(y * d); y += 38;
             lblComp.Top = (int)(y * d); numComp.Top = (int)(y * d); y += 38;
-            chkClean.Top = (int)(y * d); y += 44;
+            chkClean.Top = (int)(y * d); y += 30;
+            chkGain.Top = (int)(y * d); y += 40;
 
             var btnOk = new Button { Text = "确定", DialogResult = DialogResult.OK, Location = new Point((int)(150 * d), (int)(y * d)), Size = new Size((int)(80 * d), (int)(26 * d)) };
             var btnCancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Location = new Point((int)(240 * d), (int)(y * d)), Size = new Size((int)(80 * d), (int)(26 * d)) };
 
-            panel.Controls.AddRange(new System.Windows.Forms.Control[] { lblDev, cboDev, lblMode, cboMode, lblComp, numComp, chkClean, btnOk, btnCancel });
+            panel.Controls.AddRange(new System.Windows.Forms.Control[] { lblDev, cboDev, lblMode, cboMode, lblComp, numComp, chkClean, chkGain, btnOk, btnCancel });
             dlg.AcceptButton = btnOk;
             dlg.CancelButton = btnCancel;
             ApplyDialogTheme(dlg, skin);
@@ -2357,6 +2426,7 @@ namespace SatControl
                 _sstvMode = cboMode.SelectedIndex <= 0 ? "" : (cboMode.SelectedItem?.ToString() ?? "");
                 _sstvMinComplete = (int)numComp.Value;
                 _sstvCleanCopy = chkClean.Checked;
+                _sstvAutoLevel = chkGain.Checked;
                 SaveSstvConfig();
                 // 同步到封装；未在监听时下次开始接收生效，监听中下次启停生效
                 if (_sstvHost != null)
@@ -2365,6 +2435,7 @@ namespace SatControl
                     _sstvHost.Mode = _sstvMode;
                     _sstvHost.MinComplete = _sstvMinComplete;
                     _sstvHost.CleanCopy = _sstvCleanCopy;
+                    _sstvHost.AutoLevel = _sstvAutoLevel;
                 }
             }
         }
@@ -2493,6 +2564,36 @@ namespace SatControl
             _lastRigTxFreq = double.NaN; _lastRigTxMode = -1;
             _sstvTxHold = false;   // 解除随动冻结，下一周期按卫星频道重推 A/B 与 SPLIT
             TxLog($"恢复：SPLIT={(st.split ? "开" : "关")} 亚音={(string.IsNullOrEmpty(st.ctcss) ? "无" : st.ctcss)}");
+        }
+
+        /// <summary>发射期间/发射后回读电台真实状态（VFO-A / VFO-B / SPLIT / 模式），与预期对账并落日志。</summary>
+        private void VerifySstvTx(string stage, bool simplex, double expectHz)
+        {
+            try
+            {
+                var fa = _radio.ReadFrequency();
+                var fb = _radio.ReadFrequencyB();
+                var sp = _radio.ReadSplit();
+                string md = _radio.ReadMode();
+                string aTxt = fa.HasValue ? (fa.Value / 1e6).ToString("0.000000") : "-";
+                string bTxt = fb.HasValue ? (fb.Value / 1e6).ToString("0.000000") : "-";
+                string verdict;
+                if (simplex)
+                {
+                    verdict = (sp == false ? "直频·SPLIT 已关" : "异常：直频但 SPLIT 仍开");
+                    if (expectHz > 0 && fa.HasValue && Math.Abs(fa.Value - expectHz) > 50) verdict += "，A 频不符";
+                }
+                else
+                {
+                    verdict = (sp == true ? "异频·SPLIT 已开" : "异常：异频但 SPLIT 未开");
+                    if (expectHz > 0 && fb.HasValue && Math.Abs(fb.Value - expectHz) > 50) verdict += "，B 频不符";
+                }
+                string line = string.Format("{0} 回读：A={1} B={2}MHz SPLIT={3} 模式={4} → {5}", stage, aTxt, bTxt,
+                    sp.HasValue ? (sp.Value ? "开" : "关") : "?", md, verdict);
+                TxLog(line);
+                Log.Info("[sstv-tx] " + line);
+            }
+            catch (Exception ex) { Log.Error("[sstv-tx] 回读异常", ex); }
         }
 
         private void OpenSstvTx()
@@ -2764,6 +2865,7 @@ namespace SatControl
                             return;
                         }
                         Ui(() => lblState.Text = $"已键控，{(simplex ? "直频" : "异频上行")} {txHz / 1e6:0.000000} MHz 放音中…");
+                        VerifySstvTx("键控后", simplex, txHz);
 
                         ao = new AudioOut();
                         if (!ao.Open(outIdx, SstvEncoder.Fs))
@@ -2799,6 +2901,7 @@ namespace SatControl
                         try { ao?.Stop(); } catch { }
                         try { ao?.Close(); } catch { }
                         if (keyed) { try { _radio.SetPtt(false); } catch { } }
+                        if (prepared) VerifySstvTx("发射后", simplex, simplex ? SstvTxBaseHz() : SstvTxUpHz());
                         if (!string.IsNullOrEmpty(oldMode)) { try { _radio.SetMode(oldMode); } catch { } }
                         if (prepared) { try { RestoreAfterSstv(txState); } catch { } }
                         _sstvTxHold = false;   // 兜底解除冻结（没走 restore 也要恢复随动）
@@ -2932,7 +3035,8 @@ namespace SatControl
                 Device = _sstvDevice,
                 Mode = _sstvMode,
                 MinComplete = _sstvMinComplete,
-                CleanCopy = _sstvCleanCopy
+                CleanCopy = _sstvCleanCopy,
+                AutoLevel = _sstvAutoLevel
             };
             _sstvMeter = new SstvLevelMeter(_sstvDevice, imgDir);
             _sstvLogDir = imgDir;
@@ -2966,6 +3070,7 @@ namespace SatControl
                 _sstvHost.Mode = _sstvMode;
                 _sstvHost.MinComplete = _sstvMinComplete;
                 _sstvHost.CleanCopy = _sstvCleanCopy;
+                _sstvHost.AutoLevel = _sstvAutoLevel;
                 _sstvHost.Start();
                 if (_sstvHost.State != ListenState.Listening)
                 {

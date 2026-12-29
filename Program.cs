@@ -21,10 +21,14 @@ namespace SatControl
 
             ApplicationConfiguration.Initialize();
 
+            // 落盘日志（%LOCALAPPDATA%\SatControl\logs，按天切、保留 7 天）
+            try { SatControl.Log.Init(7); } catch { }
+
             var log = Path.Combine(Path.GetTempPath(), "SatControl.log");
             void Dump(string src, object ex)
             {
                 try { File.AppendAllText(log, DateTime.Now.ToString("HH:mm:ss.fff") + " [" + src + "] " + ex + Environment.NewLine); } catch { }
+                try { SatControl.Log.Error("[" + src + "] " + ex); } catch { }
             }
 
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Dump("Unhandled", e.ExceptionObject);
