@@ -971,7 +971,7 @@ namespace SatControl
             this.grpSstv.Size = new System.Drawing.Size(396, 372);
             this.grpSstv.TabIndex = 8;
             this.grpSstv.TabStop = false;
-            this.grpSstv.Text = "SSTV 接收";
+            this.grpSstv.Text = "SSTV 接收和发射";
 
             this.picSstv.BackColor = System.Drawing.Color.FromArgb(32, 32, 32);
             this.picSstv.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;

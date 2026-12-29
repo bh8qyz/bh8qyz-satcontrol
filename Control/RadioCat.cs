@@ -164,7 +164,8 @@ namespace SatControl.Control
         }
 
         /// <summary>
-        /// 进入/退出 Split。Yaesu：QS;（toggle）；CI-V：0F 11 00/01。
+        /// 进入/退出 Split。Yaesu（FT-991A 实测）：QS; = 开异频（快速分裂），FT2; = 关异频（发射 VFO 收回 RX 侧），
+        /// 读状态用 FT;；ST0/ST1/FT0/FT1 在本机一律回 ?; 不可用。CI-V：0F 11 00/01。
         /// Split 下 A=接收、B=发射；调用方用缓存避免重复切换。
         /// </summary>
         public bool SetSplit(bool on)
@@ -175,14 +176,58 @@ namespace SatControl.Control
                 if (_proto == RadioProtocol.IcomCiv) return CivSplit(on);
                 try
                 {
-                    Send("QS;");
-                    return true;
+                    // 先读真实状态：QS 不是 toggle（本机 QS 只负责开），所以不能盲发；
+                    // 已是目标值就不动，否则按方向发对应命令，再回读校验、必要时补一次。
+                    var cur = ReadSplit();
+                    if (cur.HasValue && cur.Value == on) return true;
+                    Send(on ? "QS;" : "FT2;");
+                    var now = ReadSplit();
+                    if (!now.HasValue) return true;          // 读不到只能按已下发处理
+                    if (now.Value == on) return true;
+                    Send(on ? "QS;" : "FT2;");
+                    var again = ReadSplit();
+                    return !again.HasValue || again.Value == on;
                 }
                 catch (Exception ex)
                 {
                     LastError = ex.Message;
                     return false;
                 }
+            }
+        }
+
+        /// <summary>读取 SPLIT（异频）状态：Yaesu 用 FT;（0=simplex、1=VFO-A TX、2=VFO-B TX）；CI-V 用 0F 读。失败返回 null。</summary>
+        public bool? ReadSplit()
+        {
+            lock (_lock)
+            {
+                if (!Connected) return null;
+                if (_proto == RadioProtocol.IcomCiv)
+                {
+                    try
+                    {
+                        var f = CivWriteRead(new byte[] { 0x0F }, 400);
+                        if (f == null || f.Length < 2) return null;
+                        // 应答帧为 FE FE <控制> <电台> 0F <SPLIT> <5 字节频率>：命令体从第 4 字节起，
+                        // SPLIT 位是体里紧跟 0F 的那一个（不能取 f[1]，那是 FE）。
+                        if (f.Length >= 6 && f[4] == 0x0F) return f[5] != 0x00;
+                        return f[1] != 0x00;
+                    }
+                    catch (Exception ex) { LastError = ex.Message; return null; }
+                }
+                try
+                {
+                    Send("FT;");
+                    var resp = ReadReply();
+                    if (resp != null && resp.StartsWith("FT") && resp.Length >= 4)
+                    {
+                        char c = resp[resp.Length - 2];
+                        if (c == '0') return false;
+                        if (c == '1' || c == '2') return true;
+                    }
+                    return null;
+                }
+                catch (Exception ex) { LastError = ex.Message; return null; }
             }
         }
 
@@ -342,6 +387,46 @@ namespace SatControl.Control
             {
                 if (!Connected) return false;
                 try { Send("QI;"); return true; }
+                catch (Exception ex) { LastError = ex.Message; return false; }
+            }
+        }
+
+        /// <summary>
+        /// 发射键控（PTT）。八重洲发 TX1;/TX0; 并用 TX; 回读确认；Icom CI-V 用 1C 01/00。
+        /// SSTV 发射必须由软硬件一起真正进发射态，不能只放音频。
+        /// </summary>
+        public bool SetPtt(bool on)
+        {
+            lock (_lock)
+            {
+                if (!Connected) return false;
+                try
+                {
+                    if (_proto == RadioProtocol.IcomCiv)
+                    {
+                        // IC-705 的发射开关是「1C 00 00/01」（带子命令 00）：
+                        // 直接发 1C 01 会被电台回 FA（NG），实测无效。
+                        var body = new byte[] { 0x1C, 0x00, (byte)(on ? 0x01 : 0x00) };
+                        for (int i = 0; i < 4; i++)
+                        {
+                            var r = CivProbeRaw(body, 600);
+                            if (CivIsOk(r) == true) return true;
+                            System.Threading.Thread.Sleep(120);
+                        }
+                        return false;
+                    }
+
+                    for (int i = 0; i < 4; i++)
+                    {
+                        Send(on ? "TX1;" : "TX0;");
+                        System.Threading.Thread.Sleep(160);
+                        Send("TX;");
+                        var resp = ReadReply();
+                        if (resp != null && resp.StartsWith("TX") && resp.Length >= 3 && (resp[2] == '1') == on)
+                            return true;
+                    }
+                    return false;
+                }
                 catch (Exception ex) { LastError = ex.Message; return false; }
             }
         }
@@ -624,7 +709,11 @@ namespace SatControl.Control
             lock (_lock)
             {
                 if (!Connected) return null;
-                if (IsCiv) return null; // CI-V 仅 S 表已实现，其余表计未实现
+                if (IsCiv)
+                {
+                    // CI-V 只有 15 11（发射功率表）已实测可用，其余表计未验证
+                    return p1 == 2 ? CivReadMeter(0x11) : null;
+                }
                 try
                 {
                     Send(string.Format("RM{0};", p1));
@@ -989,6 +1078,8 @@ namespace SatControl.Control
                 case "DIG":
                 case "DIGL": return "06";
                 case "DIGU": return "09";
+                case "DATA-FM":
+                case "DATAFM": return "0A";
                 default: return null;
             }
         }
@@ -1004,6 +1095,7 @@ namespace SatControl.Control
                 case "04": return "FM";
                 case "05": return "AM";
                 case "06": case "09": return "DIG";
+                case "0A": return "DATA-FM";
                 default: return null;
             }
         }
@@ -1250,8 +1342,15 @@ namespace SatControl.Control
             try
             {
                 // 0F 01=Set Split ON, 0F 00=Set Split OFF（IC-705 命令表；11/12 为 DUP-/+，勿混用）
+                var cur = ReadSplit();
+                if (cur.HasValue && cur.Value == on) return true;
                 var ok = CivIsOk(CivWriteRead(new byte[] { 0x0F, on ? (byte)0x01 : (byte)0x00 }));
-                return ok != false;
+                if (ok == false) return false;
+                var now = ReadSplit();
+                if (!now.HasValue || now.Value == on) return true;
+                CivWriteRead(new byte[] { 0x0F, on ? (byte)0x01 : (byte)0x00 });   // 再写一次兜底
+                var again = ReadSplit();
+                return !again.HasValue || again.Value == on;
             }
             catch (Exception ex) { LastError = ex.Message; return false; }
         }
@@ -1338,6 +1437,16 @@ namespace SatControl.Control
                 case "CW": return (0x03, 0x00);
                 case "RTTY": return (0x04, 0x01);
                 case "FM": return (0x05, 0x00);
+                case "FM-D":
+                case "FMD":
+                case "DATA-FM":
+                case "DATAFM": return (0x05, 0x01); // IC-705 的 FM 数据模式，USB 音频才进调制器
+                case "AM-D":
+                case "AMD": return (0x02, 0x01);
+                case "USB-D":
+                case "USBD": return (0x01, 0x01);
+                case "LSB-D":
+                case "LSBD": return (0x00, 0x01);
                 case "CW-R": return (0x07, 0x00);
                 case "DIG":
                 case "DIGL":
@@ -1350,12 +1459,12 @@ namespace SatControl.Control
         {
             switch (code)
             {
-                case 0x00: return "LSB";
+                case 0x00: return data == 1 ? "LSB-D" : "LSB";
                 case 0x01: return data == 1 ? "USB-D" : "USB";
-                case 0x02: return "AM";
+                case 0x02: return data == 1 ? "AM-D" : "AM";
                 case 0x03: return "CW";
                 case 0x04: return "RTTY";
-                case 0x05: return "FM";
+                case 0x05: return data == 1 ? "FM-D" : "FM";
                 case 0x07: return "CW-R";
                 case 0x08: return "RTTY-R";
                 default: return null;
@@ -1403,8 +1512,21 @@ namespace SatControl.Control
             catch (Exception ex) { LastError = ex.Message; return null; }
         }
 
-        private int? CivReadSMeter()
+        /// <summary>读 CI-V 表计（15 子命令，如 11=发射功率表），返回 0~1；失败返回 null。</summary>
+        private float? CivReadMeter(byte sub)
         {
+            try
+            {
+                var f = CivWriteRead(new byte[] { 0x15, sub }, 400);
+                // 应答 FE FE E0 A4 15 sub [bcd 2 字节] FD
+                if (f == null || f.Length < 8) return null;
+                int v = (f[6] & 0x0F) * 100 + ((f[7] >> 4) & 0x0F) * 10 + (f[7] & 0x0F);
+                return Math.Max(0f, Math.Min(1f, v / 255f));
+            }
+            catch (Exception ex) { LastError = ex.Message; return null; }
+        }
+
+        private int? CivReadSMeter()        {
             try
             {
                 var f = CivWriteRead(new byte[] { 0x15, 0x02 });
@@ -1461,3 +1583,4 @@ namespace SatControl.Control
         public void Dispose() => DisconnectInternal();
     }
 }
+

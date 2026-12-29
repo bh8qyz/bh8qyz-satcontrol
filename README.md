@@ -2,7 +2,7 @@
 
 BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面端，面向个人卫星通联：轨道解算、3D 天图、电台 CAT 直控、云台随动、SSTV 接收、视频监控与通联日志。
 
-> **许可与合规提示**：本项目自有代码为 MIT；但捆绑了仅可非商业使用的 OrbitTools、GPL v3 的 QSSTV-Experimental、LGPL/GPL 混合的 ffmpeg，**整体不满足 OSI 开源定义，不可自由商用**。详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+> **许可与合规提示**：本项目自有代码为 MIT；但捆绑了仅可非商业使用的 OrbitTools 与 LGPL/GPL 混合的 ffmpeg，**整体不满足 OSI 开源定义，不可自由商用**。详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ## 功能一览
 
@@ -10,7 +10,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 - **3D 天图**：OpenTK 实时星空可视化，卫星轨迹与地面站方向
 - **电台 CAT**：串口直控（不依赖 OmniRig），支持 Icom CI-V 与 Yaesu ASCII 两类协议；Split 上下行频率、模式、滤波、CTCSS 发射亚音、S 表读数
 - **云台随动**：PELCO-D 协议 RS485 云台开环跟踪，档位转速标定、前馈提前量、结束自动归位
-- **SSTV 接收**：外部 QSSTV 子进程解码，后台窗口截屏取帧并轮询出图、电平指示
+- **SSTV 接收**：进程内自研解码器（Robot / Martin / Scottie / PD 全模式，VIS 自动识别），逐行实时出图 + 收完整帧落盘，真实电平条
 - **视频监控**：ffmpeg 拉取 RTSP（H.264/H.265 → MJPEG），或直接读取 HTTP MJPEG 流
 - **通联日志**：手工记录 QSO，本地保存，CSV / ADIF 导出
 
@@ -75,7 +75,11 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 
 ### SSTV 接收
 
-通过外部 **QSSTV-Experimental** 子进程完成解码，本软件只负责启停、后台窗口截屏取帧、轮询落盘图与电平指示。引用方式、上游出处与许可义务见下方"开源组件引用：QSSTV-Experimental"。
+**进程内自研解码器**：软件直接用 winmm 采集电台 USB 声卡的音频，在后台线程做 FM 解调（FFT + 瞬时频率）、VIS 头部识别、逐行同步与逐行解码，主卡实时逐行出图，收完整帧自动落盘 PNG。不再拉起任何外部程序、也不截屏取帧。
+
+支持模式：Robot 36 / Robot 72、Martin M1 / M2、Scottie S1 / S2 / DX、PD 50 / 90 / 120 / 160 / 180 / 240（VIS 自动识别，也可在「SSTV 设置」里指定）。
+
+解码要点（都写在 `Sstv/Engine/` 里）：5ms 滑窗均值 + 标准差双判 1200Hz 同步，只收 3–30ms 的脉冲；行周期用最小二乘拟合 `t=a+b·k`（偏离标称 ±6% 退回标称）；再逐行在 ±55ms 内重新锚定吸收空中信号的时序跳变；分隔音不在 1500/2300 这类明显采错的行按上下邻行插值补齐；整帧收完把这段原始音频再交给整段解码器精解一次，替换逐行出图的那张。
 
 ## 硬件接线示意
 
@@ -99,7 +103,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 | 电台 CAT | 串口 / USB 转串口 | 软件按协议（Yaesu ASCII / Icom CI-V）读写频率、模式、Split、亚音、S 表；端口与波特率在 `[电台]` 配置 |
 | 云台随动 | RS485（USB 转 RS485 适配器） | PELCO-D 地址 `1`、`9600 8N1`，A/B 线勿接反、共地；无位置反馈，开环随动 |
 | 摄像头 | 局域网 WIFI | RTSP（ffmpeg 转 MJPEG）或 HTTP MJPEG；地址/账号/密码在 `[视频]` 配置 |
-| 音频（SSTV） | 声卡 / USB 音频设备 | 电台发射/接收音频经音频线送入声卡，QSSTV 子进程采集解码 |
+| 音频（SSTV） | 声卡 / USB 音频设备 | 电台 USB 声卡的接收音频被软件直接采集，进程内解调解码 |
 
 > 电台与云台各自占用一个串口；摄像头走网络，不占串口。音频线只在 SSTV 接收时接入。
 
@@ -120,39 +124,17 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 
 | 组件 | 放置位置 | 许可 |
 | --- | --- | --- |
-| QSSTV-Experimental 预编译包 | 输出目录 `qsstv/`（`qsstv-experimental.exe` + 运行库 + 许可证） | GPL v3，详见下方说明 |
 | ffmpeg 可执行文件 | 输出目录 `ffmpeg.exe` 或 `tools/ffmpeg/ffmpeg.exe` | LGPL/GPL，按 ffmpeg 许可证 |
 
-> 当前 Release 发布包按打包配置随附预编译的 `qsstv/` 与 `tools/ffmpeg/`；源码仓库本身不含这些二进制（已被 `.gitignore` 排除）。其 GPL/LGPL 分发义务、上游源码入口与源码要约见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 第五节。
+> 视频监控依赖的预编译 `tools/ffmpeg/` 随 Release 附带；源码仓库本身不含该二进制（已被 `.gitignore` 排除）。其 LGPL/GPL 分发义务见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
-## 开源组件引用：QSSTV-Experimental
+## SSTV 解码：自研实现（不再引用 QSSTV）
 
-本软件的 SSTV 解码能力**不是自研 DSP**，而是调用外部开源程序 **QSSTV-Experimental** 完成。以下为引用关系与合规说明。
+早期版本通过外部 **QSSTV-Experimental**（GPL v3）子进程解码。V0.0.3 之后的这一版把解码换成**工程内自研实现**（`Sstv/Engine/`，与本项目同授权 MIT），因此：
 
-### 上游出处与许可证
-
-| 项 | 说明 |
-| --- | --- |
-| 所使用程序 | QSSTV-Experimental（SSTV / HAMDRM 收发解码） |
-| 上游仓库 | https://github.com/jbdubbs/QSSTV-Experimental |
-| 原始项目 | QSSTV 9.5.11，作者 Johan Maes（ON4QZ），官网 https://www.qsl.net/o/on4qz |
-| 许可证 | **GPL v3**（GNU General Public License v3），与上游一致 |
-| 包内随附文件 | `COPYING`（GPL v3 全文）、`THIRD_PARTY_LICENSES.md`（其捆绑的 Qt6、FFTW、Hamlib、图像库等第三方许可清单） |
-
-> 本机 `qsstv/` 目录放置的是 QSSTV-Experimental 的**预编译 Windows 64 位二进制发布包**（含可执行文件、Qt6 与 FFTW 等运行库、用户手册），**不含 QSSTV 源码**；本仓库也未复制其源码。
-
-### 本软件如何调用它
-
-- **外部独立进程**：通过 `Process.Start` 拉起 `qsstv/qsstv-experimental.exe`，与本主程序是进程隔离关系；**不静态/动态链接其代码，也未把其源码编译进本工程**，因此本工程不构成对 QSSTV 的链接或衍生作品。
-- **运行方式**：启动其默认 RX 图形窗口后，立即把窗口移到屏幕外隐藏，本软件通过 Win32 查找主窗、截屏取帧，并轮询其落盘 PNG 出图；另有一次子进程调用用于枚举可用 SSTV 模式。
-- **音频来源**：QSSTV 直接采集本机声卡/USB 音频设备的电台音频；本软件仅提供电平指示与出图展示。
-- **位数说明**：主程序为 x86，但 QSSTV 子进程是独立的 64 位 exe，两者位数互不影响。
-
-### 分发与许可义务
-
-- 本软件按"外部进程调用"方式使用 QSSTV；如随发布包**整体附带** QSSTV 二进制包，须保留 `qsstv/COPYING` 与 `qsstv/THIRD_PARTY_LICENSES.md`，并在文档中注明解码能力来自 QSSTV-Experimental、上游出处与 GPL v3 许可。
-- QSSTV 内部捆绑组件（Qt6、FFTW、Hamlib、OpenJPEG、libjpeg、libwebp 等）的许可以其包内 `THIRD_PARTY_LICENSES.md` 为准；再次分发前请通读该文件。
-- 源码仓库本身**不包含** QSSTV 二进制包与运行库（已被 `.gitignore` 排除）；当前 Release 发布包按打包配置随附预编译的 `qsstv/` 与 `tools/ffmpeg/`（GPL/LGPL 义务与源码获取见 THIRD_PARTY_NOTICES.md 第五节）。使用者亦可从上游 Releases 自行下载对应 Windows 版本，放入输出目录 `qsstv/`。
+- 发布包**不再捆绑** `qsstv/` 目录与 `qsstv-experimental.exe`，也不再需要为分发它履行 GPL v3 的相应义务；解码出图与诊断日志改存 `sstv/incoming/`（原 `qsstv/incoming/` 已改名迁移）。
+- 自研部分用到的方法与参数（FM 解调、VIS 识别、行同步拟合、逐行重锚、坏行修补、Robot 36 隔行色差判定）均在源码内可查，不依赖任何第三方 DSP 库；第三方依赖只剩 NAudio（电平采集）、System.IO.Ports（串口）、OrbitTools（轨道）与 OpenTK（3D）。
+- 本软件不调用任何外部解码程序，也不再读取 `qsstv/` 目录。
 
 > 摄像头账号密码、观测站经纬度、设备串口号等敏感信息只写在本地 `peizhi.ini`，已被 `.gitignore` 排除，不会提交到公开仓库。
 
@@ -163,7 +145,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 | `Control/` | PELCO-D 帧构造与解析、电台 CAT 协议、通联日志 |
 | `Orbit/` | SGP4 解算、3D 天图、Orbitron 数据读取 |
 | `Video/` | RTSP / HTTP MJPEG 视频取流 |
-| `Sstv/` | QSSTV 子进程封装与电平表 |
+| `Sstv/` | 内建 SSTV 接收宿主（采集/解调/解码接线）与电平表；`Sstv/Engine/` 为解码与编码引擎源码 |
 | `app/` | 程序图标、SSTV 测试卡 |
 | `SatControl.csproj` | 工程定义与外部组件打包规则 |
 
@@ -188,7 +170,7 @@ dotnet build SatControl.csproj -c Release -p:Platform=x86
 dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 ```
 
-发布后把 `qsstv/`、`tools/ffmpeg/` 等外部组件放到输出目录对应位置。
+发布后把 `tools/ffmpeg/` 放到输出目录对应位置（SSTV 已内建，不需要再放 qsstv）。
 
 ## 合法使用与免责声明
 
@@ -201,11 +183,28 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 - 主代码：**MIT License**，见 [`LICENSE`](LICENSE)；版权 © 2026 BH8QYZ。
 - 第三方组件许可清单、版权归属与合规提示：见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-- 重点注意：轨道解算库 **OrbitTools 仅限非商业使用**（商用需联系作者授权）；SSTV 解码来自 **QSSTV-Experimental（GPL v3）**，以独立外部子进程方式调用；ffmpeg 为 LGPL/GPL 混合。
+- 重点注意：轨道解算库 **OrbitTools 仅限非商业使用**（商用需联系作者授权）；SSTV 解码为**工程内自研实现**（MIT），不再依赖 QSSTV；ffmpeg 为 LGPL/GPL 混合。
 
 本项目为个人业余无线电自用工具，硬件驱动、标定参数与默认值按本机设备整理，移植到其他电台/云台时需重新标定。软件按"现状"提供，不保证适用于所有设备；各第三方组件许可证优先于本项目，商用或对外大规模分发前请对照其原文并咨询专业人士。
 
 ## 更新记录
+
+### V0.0.4（2026-12-29）
+- **SSTV 解码改为进程内自研实现**：删除 `Sstv/QsstvHost.cs` 与 `qsstv/` 外部程序依赖，改用 winmm 采集电台 USB 声卡 + 进程内 FM 解调 / VIS 识别 / 逐行解码；主卡布局、按钮、电平条与出图位置完全不变，出图仍落在同一位置（目录名后来改为 `sstv/incoming/`）。
+- **SSTV 发送**：SSTV 卡按钮行改为「开始接收 / 发射 / 设置」三按钮（卡片外框与高度不变）。发射窗把图片编成 Robot/Martin/Scottie/PD 音频，经电台 USB 声卡送出；发射前 CAT 把电台切到 DATA-FM 并键控 PTT（`TX1;` 回读确认后才放音），结束自动松键并恢复原模式；发射期间自动停接收、结束后自动恢复接收。
+- **SSTV 发射前先选「直频 / 异频」**：发射窗新增「发射方式」单选，右侧实时标出将用哪个频率（直频=当前下行频率，异频=上行频率+亚音）；点「开始发射」再弹深色确认框，写明方式、频率、模式、时长与电台当前 SPLIT 状态，确认后才切频率与键控，避免误发到中继/卫星上行。默认直频，选择记在 `peizhi.ini [SSTV] 发射方式`。
+  - 直频 = 关 SPLIT、VFO-A 用当前下行频率、关发射亚音；异频 = VFO-A 下行 + VFO-B 上行频率、开 SPLIT、带频道发射亚音。发射结束后恢复原 SPLIT 与亚音。
+  - **SPLIT 控制修正（实测）**：FT-991A 的 `QS;` 是「快速分裂＝打开异频」，不是 toggle，之前按 toggle 用导致每次发射前反而把异频打开；`ST0/ST1/FT0/FT1` 该机一律回 `?;`。现改为开=`QS;`、关=`FT2;`，并用 `FT;`（`FT0`=直频 / `FT1`=异频）回读校验。IC-705 用 CI-V `0F 01/0F 00`，`0F` 回读同样做校验。
+  - SSTV 卡标题由「SSTV 接收」改为「SSTV 接收和发射」，卡片尺寸与三按钮布局不变。
+- **直频发射的 VFO-B / 5kHz 偏移修正**：直频准备时把 VFO-A 与 VFO-B **都**写成当前下行频率（不论电台键控落在哪个 VFO，发出去都是 437.800000），并在发射期间冻结卫星随动推频；异频改为「先开 SPLIT、再写 VFO-B」，因为 FT-991A 的 `QS;`（快速分裂）会给 VFO-B 加分裂偏移——实测 145.990→145.995，直频时则表现为 437.800→**437.805**；发射结束把 VFO-B 明确写回发射前的值，再交回随动。
+- **本地清理**：删除源码目录与 bin 下共 4 份 QSSTV-Experimental 程序副本（约 737 MB），exe 同目录只保留数据目录（出图与发射诊断日志，现名 `sstv\incoming\`）；`THIRD_PARTY_NOTICES.md` 去掉 QSSTV / GPL v3 章节，只剩 ffmpeg 的 LGPL/GPL 部分。
+- **数据目录改名 `qsstv\incoming\` → `sstv\incoming\`**：QSSTV 程序早已删除，只剩目录名带旧名字。现已把 exe 同目录的历史解码图、原始录音与诊断日志整体迁移到 `sstv\incoming\`，删除旧 `qsstv\` 目录，代码中全部路径与相关注释同步改为 `sstv\incoming`（含发射窗默认图、图片选择框起始目录、`tx-debug.log`、解码宿主与电平表日志目录）。
+- **IC-705 也能发射**：CI-V 键控改为 `1C 00 01 / 1C 00 00`（`1C 01` 会被电台回 `FA`），数据模式映射到 FM-D（`26 00 05 01`），并支持读 `15 11` 发射功率表。发射窗会按当前电台自动选对应 USB 声卡（991A 用 4- 那组、705 用 2- 那组），模式/电平/设备按型号记进 `peizhi.ini`。
+- 电台连接改为「回读频率验证」：串口能打开但电台不应答（例如型号/端口填错）会直接判失败并提示，不再显示假的「电台 已连」。改型号时自动带出该机常用端口与波特率（COM4/38400、COM9/19200）。
+- 电平条改读真实 RMS/峰值（不再读外部程序窗口像素），电台未连接/无信号时的提示文字保持原样。
+- 「SSTV 设置」里的模式列表改由内建引擎提供（自动识别 + Robot / Martin / Scottie / PD 全模式），音频设备列表同时列出 waveIn 与 NAudio 设备名。
+- **版本号统一为 V0.0.4**：窗口标题「测试版 V0.0.4」、程序集/文件版本 `0.0.4.0`、发布说明与本地包命名同步；SSTV 全流程为自研实现，发布包**不含任何 QSSTV 组件**。
+- 删除 `sstv/incoming/` 里那张旧测试图（发射窗先前默认带入的那张 `live_20261229_192152_Robot-36_320x240.png`），避免发射时误用旧素材。
 
 ### V0.0.3（2026-12-26）
 - 新增两张可交互 3D 模型视图：长征运载火箭（含脉动尾焰）与天宫空间站（T 字构型、舱段、太阳翼、对接机构），支持左键拖拽旋转、滚轮缩放。
@@ -218,3 +217,5 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 ### V0.0.1（2026-12-24）
 - 首个公开测试版：轨道解算、3D 天图、电台 CAT 直控、云台 PELCO-D 随动、SSTV 接收、视频监控、通联日志（CSV / ADIF 导出）。
+
+

@@ -35,3 +35,16 @@ rxsstv_*.png
 *.bak
 *.bak3*
 *.pyc
+
+# 本地发布/打包产物、幻灯片与截图草稿（均不入仓）
+dist/
+compliance-fix/
+ppt/
+ui-mockup/
+android-port/
+*.zip
+*.docx
+*.pptx
+*.bak-*
+截图_*.png
+*报告_2026*.md

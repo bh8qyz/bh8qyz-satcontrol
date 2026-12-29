@@ -20,7 +20,7 @@ namespace SatControl
     public partial class Form1 : Form
     {
         // 测试版序号：每出一次 dev 测试版递增，成品发布前清除
-        private const string AppVersion = "V0.0.3";
+        private const string AppVersion = "V0.0.4";
         private SerialPort _serial;
         private RadioCat _radio;    // 内置电台 CAT 直控（串口直连，替代外置 OmniRig）
         private RoundedGroupBox grpReserved; // 第三行通联日志卡（与上卡等宽）
@@ -154,12 +154,13 @@ namespace SatControl
         private DateTime _simUtc;
         private DateTime _simSetUtc;
 
-        // QSSTV-Experimental 外部解码子进程：主卡显解码图 + 实时电平条，按钮手动开始/停止
-        private QsstvHost _sstvHost;
+        // 内建 SSTV 接收宿主（进程内解调解码）：主卡显解码图 + 实时电平条，按钮手动开始/停止
+        private SstvNativeHost _sstvHost;
         private SstvLevelMeter _sstvMeter;
         private PictureBox _sstvImage;
         private PictureBox _sstvLevel;
         private Button _btnSstvRx;
+        private Button _btnSstvTx;
         private Button _btnSstvSettings;
         private Bitmap _sstvTestCard;
         private Timer _sstvTimer;
@@ -547,10 +548,23 @@ namespace SatControl
             dlg.ShowDialog(this);
         }
 
-        /// <summary>深色主题双按钮确认框：点「删除」返回 true，点「取消」/关闭返回 false。</summary>
-        private bool ShowDarkConfirm(string title, string text)
+        /// <summary>深色主题双按钮确认框：点确认按钮返回 true，点「取消」/关闭返回 false。</summary>
+        private bool ShowDarkConfirm(string title, string text, string okText = "删除", bool danger = true)
         {
             var skin = _skin ?? Themes.DarkSkin();
+            // 文本变长时按实际排版高度撑开窗，避免长文案被裁掉
+            int textW = 660 - 76 - 30;
+            using (var measureFont = new Font("Microsoft YaHei UI", 10F))
+            {
+                var textSize = TextRenderer.MeasureText(text ?? "", measureFont, new Size(textW, 4000),
+                    TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+                int clientH = Math.Max(252, 64 + 40 + textSize.Height + 14);
+                return ShowDarkConfirmCore(title, text, okText, danger, skin, clientH);
+            }
+        }
+
+        private bool ShowDarkConfirmCore(string title, string text, string okText, bool danger, ThemeSkin skin, int clientH)
+        {
             var dlg = new Form
             {
                 Text = title,
@@ -559,7 +573,7 @@ namespace SatControl
                 AutoScaleMode = AutoScaleMode.None,
                 MaximizeBox = false,
                 MinimizeBox = false,
-                ClientSize = new Size(580, 252),
+                ClientSize = new Size(660, clientH),
                 Font = new Font("Microsoft YaHei UI", 9F),
                 BackColor = skin.FormBg,
                 ForeColor = skin.Text
@@ -600,7 +614,7 @@ namespace SatControl
             };
             var btnOk = new Button
             {
-                Text = "删除",
+                Text = okText,
                 DialogResult = DialogResult.OK,
                 FlatStyle = FlatStyle.Flat,
                 Size = new Size(120, 44),
@@ -617,8 +631,16 @@ namespace SatControl
             dlg.Controls.Add(bar);
             ApplyDialogTheme(dlg, skin);
             // 主题套用后再定按钮配色，避免被递归按钮分支覆盖
-            btnOk.BackColor = Color.FromArgb(180, 60, 60);
-            btnOk.ForeColor = Color.White;
+            if (danger)
+            {
+                btnOk.BackColor = Color.FromArgb(180, 60, 60);
+                btnOk.ForeColor = Color.White;
+            }
+            else
+            {
+                btnOk.BackColor = skin.Accent;
+                btnOk.ForeColor = Color.White;
+            }
             btnOk.FlatAppearance.BorderColor = skin.CardBorder;
             btnCancel.BackColor = skin.ButtonBg;
             btnCancel.ForeColor = skin.ButtonText;
@@ -1810,11 +1832,12 @@ namespace SatControl
                 _sstvImage.SetBounds(sstvPadX, sstvTop, sstvInnerW, imgH);
                 int levelY = sstvTop + imgH + levelGap;
                 _sstvLevel.SetBounds(sstvPadX, levelY, sstvInnerW, levelH);
-                // 底部双按钮：左 RX 接收，右 设置，半宽均匀
-                int sstvHalfW = (sstvInnerW - btnGap) / 2;
+                // 底部三等分按钮：接收 / 发射 / 设置（卡片外框与高度不变）
+                int sstvThirdW = (sstvInnerW - btnGap * 2) / 3;
                 int btnY = grpSstv.Height - btnRowH - sstvPadY;
-                _btnSstvRx.SetBounds(sstvPadX, btnY, sstvHalfW, btnRowH);
-                _btnSstvSettings.SetBounds(sstvPadX + sstvHalfW + btnGap, btnY, sstvHalfW, btnRowH);
+                _btnSstvRx.SetBounds(sstvPadX, btnY, sstvThirdW, btnRowH);
+                _btnSstvTx.SetBounds(sstvPadX + sstvThirdW + btnGap, btnY, sstvThirdW, btnRowH);
+                _btnSstvSettings.SetBounds(sstvPadX + (sstvThirdW + btnGap) * 2, btnY, sstvInnerW - (sstvThirdW + btnGap) * 2, btnRowH);
             }
 
             // ---- 视频组内部：只留视频画面，占满整卡（连接 / 设置入口收进设备连接卡） ----
@@ -2214,6 +2237,18 @@ namespace SatControl
                 _sstvMode = GetIniString(ini, "SSTV", "模式", _sstvMode);
                 _sstvMinComplete = (int)GetIniDouble(ini, "SSTV", "完整度", _sstvMinComplete);
                 _sstvCleanCopy = GetIniString(ini, "SSTV", "降噪副本", "否") == "是";
+                _txOutName = GetIniString(ini, "SSTV", "发射设备", _txOutName);
+                // 记录里带型号前缀：两台电台的声卡同名，换机后不能沿用上一台的设备名
+                if (!string.IsNullOrEmpty(_txOutName) && _txOutName.Contains("|"))
+                {
+                    var parts = _txOutName.Split(new[] { '|' }, 2);
+                    bool sameRig = string.Equals(parts[0] ?? "", _rigModel ?? "", StringComparison.OrdinalIgnoreCase);
+                    _txOutName = sameRig ? (parts.Length > 1 ? parts[1] : "") : "";
+                }
+                _txModeName = GetIniString(ini, "SSTV", "发射模式", _txModeName);
+                _txLevel = (int)GetIniDouble(ini, "SSTV", "发射电平", _txLevel);
+                // 发射方式：默认直频；有记录时按上次选择（"异频" 才关掉直频）
+                _txSimplex = GetIniString(ini, "SSTV", "发射方式", "直频") != "异频";
             }
             catch { }
         }
@@ -2238,45 +2273,20 @@ namespace SatControl
                 keep.Add("模式=" + _sstvMode);
                 keep.Add("完整度=" + _sstvMinComplete);
                 keep.Add("降噪副本=" + (_sstvCleanCopy ? "是" : "否"));
+                keep.Add("发射设备=" + (_rigModel ?? "") + "|" + _txOutName);
+                keep.Add("发射模式=" + _txModeName);
+                keep.Add("发射电平=" + _txLevel);
+                keep.Add("发射方式=" + (_txSimplex ? "直频" : "异频"));
                 File.WriteAllLines(ini, keep);
             }
             catch { }
         }
 
-        /// <summary>拉起 qsstv --list-modes 解析模式短名列表（ASCII）；失败返回空。</summary>
+        /// <summary>内建解码器支持的 SSTV 模式短名列表（自动识别 + 全模式）。</summary>
         private List<string> QsstvListModes()
         {
-            var list = new List<string>();
-            try
-            {
-                string qdir = Path.Combine(Application.StartupPath, "qsstv");
-                string qexe = Path.Combine(qdir, "qsstv-experimental.exe");
-                if (!File.Exists(qexe)) return list;
-                var psi = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = qexe,
-                    WorkingDirectory = qdir,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    Arguments = "--list-modes"
-                };
-                psi.EnvironmentVariables["QT_QPA_PLATFORM"] = "windows";
-                using (var p = System.Diagnostics.Process.Start(psi))
-                {
-                    string stdout = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit(8000);
-                    foreach (var raw in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        var t = raw.Trim();
-                        if (t.Length == 0) continue;
-                        int tab = t.IndexOf('\t');
-                        var shortName = tab > 0 ? t.Substring(0, tab).Trim() : t;
-                        if (shortName.Length > 0) list.Add(shortName);
-                    }
-                }
-            }
-            catch { }
+            var list = new List<string> { SstvModes.AutoName };
+            foreach (var m in SstvModes.All) list.Add(m.Name);
             return list;
         }
 
@@ -2307,13 +2317,13 @@ namespace SatControl
             var lblFont = new Font("Microsoft YaHei UI", 9F);
             var lblDev = new Label { Text = "音频设备", Left = (int)(16 * d), Width = (int)(130 * d), Height = (int)(24 * d), AutoSize = false, ForeColor = skin.Text, TextAlign = ContentAlignment.MiddleLeft, Font = lblFont };
             var cboDev = new ComboBox { Left = (int)(152 * d), Width = (int)(266 * d), DropDownStyle = ComboBoxStyle.DropDown };
-            foreach (var dn in SstvLevelMeter.ListInputDevices()) cboDev.Items.Add(dn);
+            foreach (var dn in SstvNativeHost.InputDeviceNames()) if (!cboDev.Items.Contains(dn)) cboDev.Items.Add(dn);
+            foreach (var dn in SstvLevelMeter.ListInputDevices()) if (!cboDev.Items.Contains(dn)) cboDev.Items.Add(dn);
             if (!cboDev.Items.Contains(_sstvDevice)) cboDev.Items.Add(_sstvDevice);
             cboDev.Text = _sstvDevice;
 
             var lblMode = new Label { Text = "接收模式", Left = (int)(16 * d), Width = (int)(130 * d), Height = (int)(24 * d), AutoSize = false, ForeColor = skin.Text, TextAlign = ContentAlignment.MiddleLeft, Font = lblFont };
             var cboMode = new ComboBox { Left = (int)(152 * d), Width = (int)(266 * d), DropDownStyle = ComboBoxStyle.DropDownList };
-            cboMode.Items.Add("自动");
             foreach (var m in QsstvListModes()) cboMode.Items.Add(m);
             if (string.IsNullOrWhiteSpace(_sstvMode)) cboMode.SelectedIndex = 0;
             else
@@ -2391,7 +2401,482 @@ namespace SatControl
             }
         }
 
-        // ---------- SSTV 接收面板（QSSTV-Experimental 外部子进程） ----------
+        // ---------- SSTV 接收面板（工程内自研解码引擎，无外部进程） ----------
+        // ---------- SSTV 发射窗（内建编码 + 声卡播放 + 电台 PTT） ----------
+        private Form _txDlg;
+        private Bitmap _txSrc;
+        private string _txSrcPath;
+        private string _txOutName = "";
+        private int _txLevel = 60;
+        private string _txModeName = "";
+        /// <summary>SSTV 发射方式：true=直频（下行频率、关 SPLIT、无亚音）；false=异频（上行频率 + SPLIT + 发射亚音）。</summary>
+        private bool _txSimplex = true;
+        /// <summary>SSTV 发射期间冻结卫星频率随动（否则 1 秒周期的推频会把 SPLIT/频率又推回异频）。</summary>
+        private volatile bool _sstvTxHold;
+        /// <summary>发射前 VFO-B 的原频率，发射结束按它复原（Yaesu QS 会给 B 加 5kHz 偏移）。</summary>
+        private double _sstvPrevBHz = double.NaN;
+        private volatile bool _txCancel;
+
+        /// <summary>发射 SSTV：把图片编成 Robot/Martin/Scottie/PD 音频，经 991A 的 USB 声卡送出，并用 CAT 键控 PTT。</summary>
+        /// <summary>当前卫星/中继下行频率（Hz，含多普勒）；无频道返回 0。</summary>
+        private double SstvTxBaseHz()
+        {
+            if (_cur == null) return 0;
+            try
+            {
+                Doppler(_cur.DownMHz, _satVel, _satEl >= 0, out var rxHz, out _);
+                if (rxHz > 0) return rxHz;
+            }
+            catch { }
+            return _cur.DownMHz * 1e6;
+        }
+
+        /// <summary>当前卫星/中继上行频率（Hz，含多普勒）；无上行返回 0。</summary>
+        private double SstvTxUpHz()
+        {
+            if (_cur == null || _cur.UpMHz <= 0) return 0;
+            try
+            {
+                Doppler(_cur.UpMHz, _satVel, _satEl >= 0, out var txHz, out _);
+                if (txHz > 0) return txHz;
+            }
+            catch { }
+            return _cur.UpMHz * 1e6;
+        }
+
+        /// <summary>
+        /// SSTV 发射前的频率/SPLIT 准备，按用户选的发射方式走：
+        /// 直频 = 关 SPLIT（991A 用 FT2;）、VFO-A 写当前下行频率、关发射亚音；
+        /// 异频 = VFO-A 下行、VFO-B 写上行频率、开 SPLIT（991A 用 QS;）、发射亚音取频道值。
+        /// 返回恢复所需的原 SPLIT / 亚音状态。
+        /// </summary>
+        private (bool split, string ctcss) PrepareSstvTx(bool simplex)
+        {
+            bool split = _radio.ReadSplit() ?? _lastSplitOn;
+            string ct = _lastCtcss ?? "";
+            double rxHz = SstvTxBaseHz();
+            // 冻结随动：发射期间周期线程原本会把「有上行 → 开 SPLIT + 写 B 上行」再推一遍，
+            // 直频会被它覆盖成异频（Yaesu QS 还会把 B 改成 A+5kHz，也就是 437.805 那种值）。
+            _sstvTxHold = true;
+            _sstvPrevBHz = _radio.ReadFrequencyB() ?? double.NaN;   // 记下发射前的 B，收尾原样还回去
+            if (simplex)
+            {
+                if (split) _radio.SetSplit(false);
+                _lastSplitOn = false;
+                if (rxHz > 0)
+                {
+                    // A、B 都写下行频率：无论电台当前键控落在哪个 VFO，发出去都是这个频率
+                    _radio.SetFrequency(rxHz); _lastRigFreq = rxHz;
+                    _radio.SetFrequencyB(rxHz); _lastRigTxFreq = rxHz;
+                }
+                _radio.SetCtcssEnc("");
+                _lastCtcss = "";
+                var fa = _radio.ReadFrequency();
+                var fb = _radio.ReadFrequencyB();
+                var sp = _radio.ReadSplit();
+                TxLog($"直频准备：原SPLIT={split} A={(fa.HasValue ? (fa.Value / 1e6).ToString("0.000000") : "-")} B={(fb.HasValue ? (fb.Value / 1e6).ToString("0.000000") : "-")}MHz SPLIT回读={sp}（原亚音={ct}）");
+            }
+            else
+            {
+                // 顺序要紧：Yaesu 的 QS;（快速分裂）会把 VFO-B 设成 A+分裂偏移（常见 5kHz），
+                // 所以必须「先开 SPLIT、再写 B」，否则上行频率会被 QS 覆盖。
+                if (!split) _radio.SetSplit(true);
+                _lastSplitOn = true;
+                if (rxHz > 0) { _radio.SetFrequency(rxHz); _lastRigFreq = rxHz; }
+                double upHz = SstvTxUpHz();
+                if (upHz > 0) { _radio.SetFrequencyB(upHz); _lastRigTxFreq = upHz; }
+                string tone = (_cur?.Ctcss ?? "").Trim();
+                _radio.SetCtcssEnc(tone); _lastCtcss = tone;
+                var fa = _radio.ReadFrequency();
+                var fb = _radio.ReadFrequencyB();
+                var sp = _radio.ReadSplit();
+                TxLog($"异频准备：原SPLIT={split} A={(fa.HasValue ? (fa.Value / 1e6).ToString("0.000000") : "-")} B={(fb.HasValue ? (fb.Value / 1e6).ToString("0.000000") : "-")}MHz 亚音={(string.IsNullOrEmpty(tone) ? "无" : tone)} SPLIT回读={sp}");
+            }
+            return (split, ct);
+        }
+
+        /// <summary>发射结束后恢复 SPLIT / 发射亚音，并让随动逻辑下一轮重推频率与模式。</summary>
+        private void RestoreAfterSstv((bool split, string ctcss) st)
+        {
+            try { if (st.split) { _radio.SetSplit(true); _lastSplitOn = true; } } catch { }
+            try { _radio.SetCtcssEnc(st.ctcss ?? ""); _lastCtcss = st.ctcss ?? ""; } catch { }
+            // QS 会给 VFO-B 加 5kHz 偏移，这里把 B 明确写回发射前的值；下次随动再按频道刷新
+            try
+            {
+                if (_sstvPrevBHz > 0) { _radio.SetFrequencyB(_sstvPrevBHz); _lastRigTxFreq = _sstvPrevBHz; }
+                else _lastRigTxFreq = double.NaN;
+            }
+            catch { _lastRigTxFreq = double.NaN; }
+            _lastRigFreq = double.NaN; _lastRigMode = -1;
+            _lastRigTxFreq = double.NaN; _lastRigTxMode = -1;
+            _sstvTxHold = false;   // 解除随动冻结，下一周期按卫星频道重推 A/B 与 SPLIT
+            TxLog($"恢复：SPLIT={(st.split ? "开" : "关")} 亚音={(string.IsNullOrEmpty(st.ctcss) ? "无" : st.ctcss)}");
+        }
+
+        private void OpenSstvTx()
+        {
+            if (_txDlg != null && !_txDlg.IsDisposed) { _txDlg.Activate(); return; }
+            var skin = _skin ?? Themes.DarkSkin();
+            double d = DeviceDpi / 96.0;
+
+            var dlg = new Form
+            {
+                Text = "发射 SSTV",
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                ShowInTaskbar = false,
+                ClientSize = new Size((int)(720 * d), (int)(512 * d)),
+                BackColor = skin.FormBg,
+                ForeColor = skin.Text,
+                Font = new Font("Microsoft YaHei UI", 9F)
+            };
+            _txDlg = dlg;
+            var panel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding((int)(14 * d)),
+                BackColor = dlg.BackColor
+            };
+            dlg.Controls.Add(panel);
+
+            var lblFont = new Font("Microsoft YaHei UI", 9F);
+            var preview = new PictureBox
+            {
+                Left = (int)(14 * d), Top = (int)(16 * d),
+                Width = (int)(300 * d), Height = (int)(300 * d),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = skin.InputBg,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            var lblImg = new Label { Left = (int)(330 * d), Top = (int)(20 * d), Width = (int)(376 * d), Height = (int)(22 * d), AutoSize = false, ForeColor = skin.Text, Font = lblFont, Text = "图片：未选择" };
+            var btnPick = new Button { Text = "选择图片…", Left = (int)(330 * d), Top = (int)(46 * d), Width = (int)(110 * d), Height = (int)(26 * d) };
+
+            var lblMode = new Label { Text = "模式", Left = (int)(330 * d), Top = (int)(84 * d), Width = (int)(90 * d), Height = (int)(24 * d), AutoSize = false, ForeColor = skin.Text, Font = lblFont, TextAlign = ContentAlignment.MiddleLeft };
+            var cboMode = new ComboBox { Left = (int)(420 * d), Top = (int)(84 * d), Width = (int)(286 * d), DropDownStyle = ComboBoxStyle.DropDownList };
+            foreach (var m in SstvModes.All) cboMode.Items.Add(m.Name);
+            cboMode.SelectedIndex = 0;
+            for (int i = 0; i < cboMode.Items.Count; i++)
+                if (string.Equals(cboMode.Items[i]?.ToString(), _txModeName, StringComparison.OrdinalIgnoreCase)) { cboMode.SelectedIndex = i; break; }
+
+            var lblOut = new Label { Text = "输出设备", Left = (int)(330 * d), Top = (int)(120 * d), Width = (int)(90 * d), Height = (int)(24 * d), AutoSize = false, ForeColor = skin.Text, Font = lblFont, TextAlign = ContentAlignment.MiddleLeft };
+            var cboOut = new ComboBox { Left = (int)(420 * d), Top = (int)(120 * d), Width = (int)(286 * d), DropDownStyle = ComboBoxStyle.DropDownList };
+            var outs = AudioOut.GetDeviceNames();
+            foreach (var n in outs) cboOut.Items.Add(n);
+            int want = -1;
+            for (int i = 0; i < outs.Length; i++)
+                if (!string.IsNullOrWhiteSpace(_txOutName) && outs[i].IndexOf(_txOutName, StringComparison.OrdinalIgnoreCase) >= 0) want = i;
+            if (want < 0)
+            {
+                // 没记录过就按当前电台猜：两台机器的 USB 声卡在系统里都叫 USB Audio CODEC，
+                // IC-705 常排在后加的实例（"2-" 那一组），FT-991A 是 "4-" 那一组。
+                string preferIdx = _rigModel != null && _rigModel.ToUpperInvariant().Contains("IC-705") ? "2- USB Audio CODEC" : "4- USB Audio CODEC";
+                for (int i = 0; i < outs.Length; i++)
+                    if (outs[i].IndexOf(preferIdx, StringComparison.OrdinalIgnoreCase) >= 0) want = i;
+                if (want < 0)
+                    for (int i = 0; i < outs.Length; i++)
+                        if (outs[i].IndexOf("USB Audio CODEC", StringComparison.OrdinalIgnoreCase) >= 0) want = i;
+            }
+            if (want >= 0 && want < cboOut.Items.Count) cboOut.SelectedIndex = want;
+            else if (cboOut.Items.Count > 0) cboOut.SelectedIndex = 0;
+
+            var lblWay = new Label { Text = "发射方式", Left = (int)(330 * d), Top = (int)(156 * d), Width = (int)(90 * d), Height = (int)(24 * d), AutoSize = false, ForeColor = skin.Text, Font = lblFont, TextAlign = ContentAlignment.MiddleLeft };
+            var rbSimplex = new RadioButton { Text = "直频", Left = (int)(420 * d), Top = (int)(158 * d), Width = (int)(64 * d), Height = (int)(22 * d), AutoSize = false, ForeColor = skin.Text, Checked = _txSimplex };
+            var rbSplit = new RadioButton { Text = "异频", Left = (int)(488 * d), Top = (int)(158 * d), Width = (int)(64 * d), Height = (int)(22 * d), AutoSize = false, ForeColor = skin.Text, Checked = !_txSimplex };
+            var lblWayFreq = new Label { Left = (int)(556 * d), Top = (int)(156 * d), Width = (int)(150 * d), Height = (int)(24 * d), AutoSize = false, ForeColor = skin.SubText, Font = lblFont, TextAlign = ContentAlignment.MiddleRight, Text = "" };
+
+            var lblLevel = new Label { Text = "电平 %", Left = (int)(330 * d), Top = (int)(192 * d), Width = (int)(90 * d), Height = (int)(24 * d), AutoSize = false, ForeColor = skin.Text, Font = lblFont, TextAlign = ContentAlignment.MiddleLeft };
+            var tbLevel = new TrackBar { Left = (int)(420 * d), Top = (int)(188 * d), Width = (int)(286 * d), Minimum = 10, Maximum = 100, TickFrequency = 10, Value = Math.Max(10, Math.Min(100, _txLevel)), SmallChange = 5, LargeChange = 10 };
+
+            var lblTime = new Label { Left = (int)(330 * d), Top = (int)(232 * d), Width = (int)(376 * d), Height = (int)(22 * d), AutoSize = false, ForeColor = skin.SubText, Font = lblFont, Text = "" };
+            var track = new Panel { Left = (int)(330 * d), Top = (int)(262 * d), Width = (int)(376 * d), Height = (int)(8 * d), BackColor = skin.InputBg };
+            var fill = new Panel { Left = 0, Top = 0, Width = 0, Height = (int)(8 * d), BackColor = skin.Accent };
+            track.Controls.Add(fill);
+            var lblState = new Label { Left = (int)(330 * d), Top = (int)(280 * d), Width = (int)(376 * d), Height = (int)(44 * d), AutoSize = false, ForeColor = skin.SubText, Font = lblFont, Text = "选好图片和设备后点“开始发射”" };
+
+            var btnStart = new Button { Text = "开始发射", Left = (int)(330 * d), Top = (int)(336 * d), Width = (int)(150 * d), Height = (int)(34 * d) };
+            var btnClose = new Button { Text = "关闭", Left = (int)(490 * d), Top = (int)(336 * d), Width = (int)(100 * d), Height = (int)(34 * d) };
+
+            var lblHint = new Label
+            {
+                Left = (int)(330 * d), Top = (int)(380 * d), Width = (int)(376 * d), Height = (int)(112 * d), AutoSize = false,
+                ForeColor = skin.SubText, Font = lblFont,
+                Text = "发射方式可先选，点“开始发射”还会再确认一次具体频率：\r\n" +
+                       "直频 = 用当前下行频率，关 SPLIT、关发射亚音；\r\n" +
+                       "异频 = VFO-A 下行 + VFO-B 上行频率，开 SPLIT、带发射亚音。\r\n" +
+                       "991A 需 MENU 077 FM PKT PORT = USB；IC-705 需 DATA MOD = USB、USB MOD Level≈50%。"
+            };
+
+            panel.Controls.AddRange(new System.Windows.Forms.Control[]
+            { preview, lblImg, btnPick, lblMode, cboMode, lblOut, cboOut, lblWay, rbSimplex, rbSplit, lblWayFreq, lblLevel, tbLevel, lblTime, track, lblState, btnStart, btnClose, lblHint });
+            ApplyDialogTheme(dlg, skin);
+            lblImg.ForeColor = skin.Text; lblMode.ForeColor = skin.Text; lblOut.ForeColor = skin.Text; lblLevel.ForeColor = skin.Text;
+            lblWay.ForeColor = skin.Text; rbSimplex.ForeColor = skin.Text; rbSplit.ForeColor = skin.Text; lblWayFreq.ForeColor = skin.SubText;
+            lblState.ForeColor = skin.SubText; lblTime.ForeColor = skin.SubText; lblHint.ForeColor = skin.SubText;
+
+            // 没选过图就默认用最近收到的那张（发射刚收到的图是最常见的用法）
+            if (_txSrc == null)
+            {
+                try
+                {
+                    var dir = Path.Combine(Application.StartupPath, "sstv", "incoming");
+                    var newest = Directory.Exists(dir)
+                        ? Directory.GetFiles(dir, "*.png").OrderByDescending(f => File.GetLastWriteTime(f)).FirstOrDefault()
+                        : null;
+                    if (newest != null)
+                    {
+                        using (var fs = new FileStream(newest, FileMode.Open, FileAccess.Read))
+                        using (var tmp = Image.FromStream(fs)) _txSrc = new Bitmap(tmp);
+                        _txSrcPath = newest;
+                    }
+                }
+                catch { }
+            }
+            // 已选过图：带进来
+            bool SetPreview()
+            {
+                preview.Image = _txSrc;
+                var sstvm = SstvModes.ByName(cboMode.SelectedItem?.ToString() ?? "");
+                lblImg.Text = "图片：" + (string.IsNullOrEmpty(_txSrcPath) ? "(内存图)" : Path.GetFileName(_txSrcPath));
+                lblTime.Text = sstvm == null ? "" : $"整帧时长 {SstvEncoder.TotalSeconds(sstvm):0.0} 秒 · {sstvm.Width}×{sstvm.Height}";
+                return true;
+            }
+            if (_txSrc != null) SetPreview();
+
+            cboMode.SelectedIndexChanged += (s, e) =>
+            {
+                var m = SstvModes.ByName(cboMode.SelectedItem?.ToString() ?? "");
+                if (m != null) lblTime.Text = $"整帧时长 {SstvEncoder.TotalSeconds(m):0.0} 秒 · {m.Width}×{m.Height}";
+            };
+
+            // 发射方式（直频 / 异频）：右侧直接标出将用哪个频率发射，跟着选择实时变
+            void UpdateWayText()
+            {
+                double downHz = SstvTxBaseHz();
+                double upHz = SstvTxUpHz();
+                string tone = (_cur?.Ctcss ?? "").Trim();
+                if (rbSimplex.Checked)
+                {
+                    lblWayFreq.Text = downHz > 0 ? $"{downHz / 1e6:0.000000} MHz" : "无下行频率";
+                }
+                else
+                {
+                    lblWayFreq.Text = upHz > 0
+                        ? $"{upHz / 1e6:0.000000} MHz" + (string.IsNullOrEmpty(tone) ? "" : " · " + tone)
+                        : "无上行频率";
+                }
+            }
+            rbSimplex.CheckedChanged += (s, e) => { if (rbSimplex.Checked) { _txSimplex = true; UpdateWayText(); } };
+            rbSplit.CheckedChanged += (s, e) => { if (rbSplit.Checked) { _txSimplex = false; UpdateWayText(); } };
+            UpdateWayText();
+
+            btnPick.Click += (s, e) =>
+            {
+                using (var ofd = new OpenFileDialog { Filter = "图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif", Title = "选择要发射的图片" })
+                {
+                    if (Directory.Exists(Path.Combine(Application.StartupPath, "sstv", "incoming")))
+                        ofd.InitialDirectory = Path.Combine(Application.StartupPath, "sstv", "incoming");
+                    if (ofd.ShowDialog(dlg) != DialogResult.OK) return;
+                    try
+                    {
+                        using (var fs = new FileStream(ofd.FileName, FileMode.Open, FileAccess.Read))
+                        using (var tmp = Image.FromStream(fs))
+                        {
+                            _txSrc?.Dispose();
+                            _txSrc = new Bitmap(tmp);
+                        }
+                        _txSrcPath = ofd.FileName;
+                        SetPreview();
+                        lblState.Text = "图片已就绪，点“开始发射”。";
+                    }
+                    catch (Exception ex) { ShowDarkMessage("打开图片失败", ex.Message); }
+                }
+            };
+
+            btnClose.Click += (s, e) => { if (btnStart.Enabled) dlg.Close(); else { _txCancel = true; } };
+
+            btnStart.Click += (s, e) =>
+            {
+                if (!btnStart.Enabled) { _txCancel = true; return; }
+                if (_txSrc == null) { ShowDarkMessage("还没有图片", "先点“选择图片…”挑一张要发射的图。"); return; }
+                if (_radio == null || !_radio.Connected) { ShowDarkMessage("电台未连接", "先在「设备连接」里连上电台（CAT），发射要靠它键控 PTT。"); return; }
+                if (string.IsNullOrEmpty(_radio.ReadMode()))
+                {
+                    ShowDarkMessage("CAT 没通", "读不到电台模式：检查「电台设置」里的型号/端口/波特率（FT-991A：Yaesu、COM4、38400；IC-705：Icom、COM9、19200）。");
+                    return;
+                }
+                if (cboOut.SelectedIndex < 0) { ShowDarkMessage("没有输出设备", "系统里没找到可用的播放设备。"); return; }
+
+                // 发射方式确认：先在窗里选，点开始发射再摊开具体频率让你过一眼（防误发到中继/卫星上行）
+                bool simplex = _txSimplex;
+                double downHz0 = SstvTxBaseHz();
+                double upHz0 = SstvTxUpHz();
+                string tone0 = (_cur?.Ctcss ?? "").Trim();
+                if (!simplex && upHz0 <= 0)
+                {
+                    ShowDarkMessage("当前频道没有上行频率", "选「异频」发射需要频道带上行频率。请先在卫星/中继里填好上行，或改选「直频」。");
+                    return;
+                }
+                var mode0 = SstvModes.ByName(cboMode.SelectedItem?.ToString() ?? "") ?? SstvModes.All[0];
+                var splitNow = _radio.ReadSplit();
+                string freqTxt = simplex
+                    ? $"{downHz0 / 1e6:0.000000} MHz（关 SPLIT、无发射亚音）"
+                    : $"上行 {upHz0 / 1e6:0.000000} MHz（开 SPLIT、{(string.IsNullOrEmpty(tone0) ? "无发射亚音" : "发射亚音 " + tone0)}）";
+                TxLog($"准备弹确认框 方式={(simplex ? "直频" : "异频")} 频率={freqTxt}");
+                bool ok = ShowDarkConfirm("确认发射方式",
+                    $"本次按【{(simplex ? "直频" : "异频")}】发射：\n{freqTxt}\n\n" +
+                    $"模式 {mode0.Name}，整帧 {SstvEncoder.TotalSeconds(mode0):0.0} 秒，电平 {tbLevel.Value}%。\n" +
+                    $"电台当前 SPLIT={(splitNow.HasValue ? (splitNow.Value ? "开（异频）" : "关（直频）") : "读不到")}，确认后先切频率再键控。\n\n开始发射？",
+                    "确认发射", false);
+                TxLog($"发射确认结果={ok}");
+                if (!ok) { lblState.Text = "已取消发射。"; return; }
+
+                var mode = mode0;
+                int outIdx = cboOut.SelectedIndex;
+                _txOutName = cboOut.SelectedItem?.ToString() ?? "";
+                _txLevel = tbLevel.Value;
+                _txModeName = cboMode.SelectedItem?.ToString() ?? "";
+                SaveSstvConfig();
+                double level = tbLevel.Value / 100.0;
+                var src = _txSrc;
+
+                _txCancel = false;
+                btnStart.Enabled = false;
+                btnStart.Text = "发射中…";
+                lblState.Text = "正在编码…";
+
+                // 发射期间停掉接收，免得把自家发射的音频当成信号去解；结束后自动恢复
+                bool wasListening = _sstvHost != null && _sstvHost.State == ListenState.Listening;
+                try { if (wasListening) ToggleSstv(); } catch { }
+
+                new System.Threading.Thread(() =>
+                {
+                    AudioOut ao = null;
+                    string oldMode = null;
+                    bool keyed = false;
+                    (bool split, string ctcss) txState = (false, "");
+                    bool prepared = false;
+                    var sw = new System.Diagnostics.Stopwatch();
+                    try
+                    {
+                        var pcm = SstvEncoder.Encode(SstvEncoder.Fit(src, mode.Width, mode.Height), mode, level);
+                        double total = pcm.Length / (double)SstvEncoder.Fs;
+                        double txHz = simplex ? SstvTxBaseHz() : SstvTxUpHz();
+                        Ui(() => lblState.Text = $"编码完成 {total:0.0} 秒，正在切{(simplex ? "直频" : "异频上行")} {txHz / 1e6:0.000000} MHz…");
+
+                        txState = PrepareSstvTx(simplex);
+                        prepared = true;
+                        oldMode = _radio.ReadMode();
+                        bool fmOk = _radio.SetMode("DATA-FM");
+                        System.Threading.Thread.Sleep(350);
+                        TxLog($"原模式={oldMode} SetMode(DATA-FM)={fmOk} 现模式={_radio.ReadMode()}");
+
+                        keyed = _radio.SetPtt(true);
+                        TxLog($"PTT={keyed}");
+                        if (!keyed)
+                        {
+                            Ui(() => { lblState.Text = "PTT 未确认：电台没有回确认应答（991A 为 TX1、705 为 CI-V FB），已放弃发射。"; btnStart.Enabled = true; btnStart.Text = "开始发射"; });
+                            try { if (!string.IsNullOrEmpty(oldMode)) _radio.SetMode(oldMode); } catch { }
+                            return;
+                        }
+                        Ui(() => lblState.Text = $"已键控，{(simplex ? "直频" : "异频上行")} {txHz / 1e6:0.000000} MHz 放音中…");
+
+                        ao = new AudioOut();
+                        if (!ao.Open(outIdx, SstvEncoder.Fs))
+                        {
+                            Ui(() => { lblState.Text = "打开播放设备失败，已放弃发射。"; btnStart.Enabled = true; btnStart.Text = "开始发射"; });
+                            return;
+                        }
+                        ao.Play(pcm);
+                        sw.Start();
+                        int tick = 0;
+                        while (!ao.Finished && !_txCancel && sw.Elapsed.TotalSeconds < total + 8)
+                        {
+                            // 进度按墙钟走：waveOutGetPosition 在部分声卡驱动上收队后会归零，读数不可靠
+                            double el = sw.Elapsed.TotalSeconds;
+                            double p = Math.Min(1.0, el / total);
+                            Ui(() => { fill.Width = (int)(track.Width * p); lblState.Text = $"发射中 {p * 100:0}%  ({el:0.0}/{total:0.0} 秒)"; });
+                            if (++tick % 8 == 0)
+                            {
+                                var po = _radio.ReadMeterValue(2);
+                                var alc = _radio.ReadMeterValue(1);
+                                TxLog($"t={el:0.0}s 模式={_radio.ReadMode()} PO={(po.HasValue ? po.Value.ToString("0.0") : "-")} ALC={(alc.HasValue ? alc.Value.ToString("0.0") : "-")} 设备={ao.DeviceName}");
+                            }
+                            System.Threading.Thread.Sleep(120);
+                        }
+                        Ui(() => { fill.Width = track.Width; lblState.Text = "放音结束，正在松开 PTT…"; });
+                    }
+                    catch (Exception ex)
+                    {
+                        Ui(() => lblState.Text = "发射异常：" + ex.Message);
+                    }
+                    finally
+                    {
+                        try { ao?.Stop(); } catch { }
+                        try { ao?.Close(); } catch { }
+                        if (keyed) { try { _radio.SetPtt(false); } catch { } }
+                        if (!string.IsNullOrEmpty(oldMode)) { try { _radio.SetMode(oldMode); } catch { } }
+                        if (prepared) { try { RestoreAfterSstv(txState); } catch { } }
+                        _sstvTxHold = false;   // 兜底解除冻结（没走 restore 也要恢复随动）
+                        TxLog($"结束：松键={(keyed ? "已发" : "无需")} 现模式={_radio.ReadMode()}");
+                        try { if (wasListening && _sstvHost != null && _sstvHost.State != ListenState.Listening) ToggleSstv(); } catch { }
+                        Ui(() =>
+                        {
+                            btnStart.Enabled = true;
+                            btnStart.Text = "开始发射";
+                            fill.Width = 0;
+                        });
+                    }
+                }) { IsBackground = true, Name = "SatControl-SstvTx" }.Start();
+            };
+
+            dlg.FormClosed += (s, e) => { _txCancel = true; _txDlg = null; preview.Image = null; };
+            // 非模态窗用 Show() 打开时 StartPosition=CenterParent 不生效，这里手动按主窗居中，
+            // 再夹到当前屏幕工作区内，避免贴到屏幕角落或跑出边界。
+            var ownerForm = FindForm();
+            if (ownerForm != null && ownerForm.WindowState != FormWindowState.Minimized)
+            {
+                dlg.StartPosition = FormStartPosition.Manual;
+                int cx = ownerForm.Left + (ownerForm.Width - dlg.Width) / 2;
+                int cy = ownerForm.Top + (ownerForm.Height - dlg.Height) / 2;
+                var wa = Screen.FromControl(ownerForm).WorkingArea;
+                cx = Math.Max(wa.Left, Math.Min(cx, wa.Right - dlg.Width));
+                cy = Math.Max(wa.Top, Math.Min(cy, wa.Bottom - dlg.Height));
+                dlg.Location = new Point(cx, cy);
+            }
+            else
+            {
+                dlg.StartPosition = FormStartPosition.CenterScreen;
+            }
+            dlg.Show(ownerForm);
+        }
+
+        /// <summary>发射过程诊断日志（每次一行，落在 sstv\incoming\tx-debug.log）。</summary>
+        private void TxLog(string s)
+        {
+            try
+            {
+                var dir = Path.Combine(Application.StartupPath, "sstv", "incoming");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "tx-debug.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + "  " + s + Environment.NewLine, System.Text.Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        /// <summary>跨线程更新发射窗控件。</summary>
+        private void Ui(Action a)
+        {
+            try
+            {
+                if (_txDlg == null || _txDlg.IsDisposed) return;
+                if (_txDlg.InvokeRequired) _txDlg.BeginInvoke(a); else a();
+            }
+            catch { }
+        }
+
         private void InitSstv()
         {
             var skin = _skin ?? Themes.DarkSkin();
@@ -2439,18 +2924,28 @@ namespace SatControl
                 Dock = DockStyle.None,
                 FlatStyle = FlatStyle.Flat
             };
+            _btnSstvTx = new Button
+            {
+                Text = "发射",
+                BackColor = skin.ButtonBg,
+                ForeColor = skin.ButtonText,
+                UseVisualStyleBackColor = false,
+                Dock = DockStyle.None,
+                FlatStyle = FlatStyle.Flat
+            };
             grpSstv.Controls.Add(_sstvImage);
             grpSstv.Controls.Add(_sstvLevel);
             grpSstv.Controls.Add(_btnSstvRx);
+            grpSstv.Controls.Add(_btnSstvTx);
             grpSstv.Controls.Add(_btnSstvSettings);
             _btnSstvRx.Click += (s, e) => ToggleSstv();
+            _btnSstvTx.Click += (s, e) => OpenSstvTx();
             _btnSstvSettings.Click += (s, e) => OpenSstvSettings();
 
-            // 外部 QSSTV 子进程与电平采集器；程序目录 qsstv\，出图落 qsstv\incoming\
-            string qdir = Path.Combine(Application.StartupPath, "qsstv");
-            string qexe = Path.Combine(qdir, "qsstv-experimental.exe");
+            // 内建解码宿主：进程内采集 + 解调 + 解码，出图与诊断日志统一落在 sstv\incoming\
+            string qdir = Path.Combine(Application.StartupPath, "sstv");
             string imgDir = Path.Combine(qdir, "incoming");
-            _sstvHost = new QsstvHost(qexe, qdir, imgDir)
+            _sstvHost = new SstvNativeHost(imgDir)
             {
                 Device = _sstvDevice,
                 Mode = _sstvMode,
@@ -2467,7 +2962,7 @@ namespace SatControl
             _sstvTimer.Start();
         }
 
-        /// <summary>手动开始 / 停止 QSSTV 监听子进程与电平采集。</summary>
+        /// <summary>手动开始 / 停止 SSTV 内建监听（采集 + 解码）与电平采集。</summary>
         private void ToggleSstv()
         {
             if (_sstvHost == null) return;
@@ -2490,9 +2985,12 @@ namespace SatControl
                 _sstvHost.MinComplete = _sstvMinComplete;
                 _sstvHost.CleanCopy = _sstvCleanCopy;
                 _sstvHost.Start();
-                // 二次声卡采集会被 QSSTV 占用压成静音，电平改由 Host 读主窗 vu 槽像素；
-                // 这里不再启动被压制的 WASAPI 采集，仅保留兜底对象。
-                if (_sstvHost.State != ListenState.Listening) _sstvMeter.Stop();
+                if (_sstvHost.State != ListenState.Listening)
+                {
+                    ShowDarkMessage("SSTV 启动失败", string.IsNullOrEmpty(_sstvHost.LastError) ? "无法打开录音设备" : _sstvHost.LastError);
+                }
+                // 电平与解调解码都在内建宿主里做（同一条采集），外部电平采集器不再启动
+                _sstvMeter.Stop();
             }
             RefreshSstv();
         }
@@ -2605,14 +3103,13 @@ namespace SatControl
             var r = _sstvLevel.ClientRectangle;
             var skin = _skin ?? Themes.DarkSkin();
             g.Clear(skin.InputBg);
-            if (_sstvMeter == null || r.Height <= 0) return;
-
-            // 二次声卡采集会被 QSSTV 占用压成静音：Host 监听中即视为活动；采集器读数仅在未被压制时反映真实电平
+            if (r.Height <= 0) return;
+            // 内建宿主：电平直接来自同一条采集的真实 RMS/峰值，不再读外部程序电平槽
             bool listening = _sstvHost != null && _sstvHost.State == ListenState.Listening;
             bool rigConnected = _radio != null && _radio.Connected;
-            float rms = _sstvMeter.LevelRms;
-            float peak = _sstvMeter.LevelPeak;
-            bool active = listening || _sstvMeter.Active;
+            float rms = _sstvHost != null ? _sstvHost.VuRms : 0f;
+            float peak = _sstvHost != null ? _sstvHost.VuPeak : 0f;
+            bool active = listening || (_sstvMeter != null && _sstvMeter.Active);
 
             // 电台 S 表：接收中且已连电台、读到 S 表时，电平优先取 S 表归一化值（0~1）
             bool sMeterOn = listening && _smeterLevel >= 0f;
@@ -2629,7 +3126,7 @@ namespace SatControl
             }
             else
             {
-                if (listening && meterDead) shown = pulsed ? 0.5f : 0.12f; // 被压静音时给低底值，避免误显无信号
+                // 内建宿主读的是真实 RMS：没有信号就是 0，不再给假底值
                 if (pulsed) { rms = Math.Max(rms, 0.5f); peak = Math.Max(peak, 0.6f); }
             }
 
@@ -2677,7 +3174,6 @@ namespace SatControl
             string label;
             if (sMeterOn) label = string.Format("S表 {0:0}%", shown * 100);
             else if (!rigConnected) label = "接收中 · 未连电台";
-            else if (listening && meterDead && !pulsed) label = "接收中";
             else if (!live) label = "无信号";
             else
             {
@@ -3340,8 +3836,29 @@ namespace SatControl
         private void ApplyRigUiToFields()
         {
             if (_loadingQth) return;
+            string prevModel = _rigModel;
             _rigModel = txtRigModel.Text.Trim();
             _radioProto = DetectRadioProtocol("", _rigModel);
+
+            // 型号一改就把端口/波特率带到该机常用值（存在该端口才切），免得"改了型号却连不上"
+            if (!string.Equals(prevModel, _rigModel, StringComparison.OrdinalIgnoreCase))
+            {
+                string wantPort = null; int wantBaud = 0;
+                var m = _rigModel.ToUpperInvariant();
+                if (m.Contains("IC-705") || m.Contains("IC705")) { wantPort = "COM9"; wantBaud = 19200; }
+                else if (m.Contains("FT-991") || m.Contains("FT991")) { wantPort = "COM4"; wantBaud = 38400; }
+                if (wantPort != null && cmbRigIndex.Items.Contains(wantPort))
+                {
+                    cmbRigIndex.SelectedItem = wantPort;
+                    _radioPort = wantPort;
+                }
+                if (wantBaud > 0)
+                {
+                    foreach (var it in cmbRadioBaud.Items)
+                        if (Convert.ToInt32(it) == wantBaud) { cmbRadioBaud.SelectedItem = it; _radioBaud = wantBaud; break; }
+                }
+            }
+
             _radioPort = cmbRigIndex.SelectedItem?.ToString() ?? _radioPort;
             if (cmbRadioBaud.SelectedItem != null)
                 _radioBaud = Convert.ToInt32(cmbRadioBaud.SelectedItem);
@@ -4851,9 +5368,16 @@ namespace SatControl
                 {
                     // 回读一次频率，判断电台是否真正应答（区别于串口被占用/波特率不符）
                     double? hz = cat.ReadFrequency();
-                    status = hz.HasValue
-                        ? $"电台已连接 {port}@{baud}"
-                        : $"串口已打开 {port}@{baud}，电台未应答（检查 CAT 波特率/端口）";
+                    if (hz.HasValue)
+                    {
+                        status = $"电台已连接 {port}@{baud}";
+                    }
+                    else
+                    {
+                        // 串口能开但电台不应答：不能当成"已连"，否则后面 PTT/发射全是空动作
+                        ok = false;
+                        status = $"电台未应答 {port}@{baud}（FT-991A 用 COM4/38400/Yaesu；IC-705 用 COM9/19200/Icom）";
+                    }
                 }
 
                 _ = BeginInvoke((Action)(() =>
@@ -4964,9 +5488,10 @@ namespace SatControl
         private void PushRigToRadio(double rxHz, double txHz, bool hasTx)
         {
             if (_radio == null || !_radio.Connected || _cur == null) return;
+            if (_sstvTxHold) return;   // SSTV 发射占用电台期间不做随动推频，避免把直频推回异频
             try
             {
-                // Split 开关：QS 为 toggle，按缓存状态只在进/出变化时发一次
+                // Split 开关：按缓存状态只在进/出变化时发一次（Yaesu 侧 QS 只开、FT2 只关，不是 toggle）
                 if (hasTx != _lastSplitOn)
                 {
                     _radio.SetSplit(hasTx);
@@ -5061,7 +5586,14 @@ namespace SatControl
         private void RigControlSplit()
         {
             if (_radio == null || !_radio.Connected) return;
-            try { _lastSplitOn = !_lastSplitOn; _radio.SetSplit(_lastSplitOn); }
+            try
+            {
+                // 按真机回读的状态反转，避免缓存与实际不一致时切反
+                bool cur = _radio.ReadSplit() ?? _lastSplitOn;
+                bool target = !cur;
+                _radio.SetSplit(target);
+                _lastSplitOn = target;
+            }
             catch (Exception ex) { DropRadio("Split 切换失败：" + ex.Message); }
         }
 
@@ -5374,3 +5906,6 @@ namespace SatControl
         }
     }
 }
+
+
+

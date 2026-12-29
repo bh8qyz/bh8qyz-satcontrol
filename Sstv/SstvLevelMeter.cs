@@ -8,7 +8,7 @@ namespace SatControl.Sstv
     /// <summary>
     /// 声卡实时电平采集（WASAPI 共享模式）：按设备名匹配捕获端点，计算近期 RMS / Peak（0~1）。
     /// 用共享混音流而非 WinMM 独占通道，避免解码子进程占用声卡后第二客户端被压成静音；
-    /// 与 QSSTV 子进程并行采集，打不开设备则静默降级（Active=false），不影响解码主链路。
+    /// 打不开设备则静默降级（Active=false），不影响解码主链路。
     /// </summary>
     public sealed class SstvLevelMeter : IDisposable
     {

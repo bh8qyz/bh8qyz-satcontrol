@@ -11,8 +11,11 @@
     <RootNamespace>SatControl</RootNamespace>
     <AssemblyTitle>BH8QYZ的业余卫星追踪软件</AssemblyTitle>
     <Product>BH8QYZ的业余卫星追踪软件</Product>
-    <Description>BH8QYZ 业余卫星追踪软件（SGP4 轨道解算 / CAT 电台控制 / PELCO-D 云台随动 / 外部 QSSTV 子进程 SSTV 解码）</Description>
+    <Description>BH8QYZ 业余卫星追踪软件（SGP4 轨道解算 / CAT 电台控制 / PELCO-D 云台随动 / 内建 SSTV 解调解码）</Description>
     <Company>BH8QYZ</Company>
+    <Version>0.0.4</Version>
+    <AssemblyVersion>0.0.4.0</AssemblyVersion>
+    <FileVersion>0.0.4.0</FileVersion>
     <!-- 电台/云台均走串口直控（内置 CAT 驱动，不再依赖外置 OmniRig）；保持 x86 以兼容部分 32 位串口库 -->
     <PlatformTarget>x86</PlatformTarget>
     <Platforms>x86</Platforms>
@@ -29,7 +32,7 @@
     <!-- SGP4 轨道解算 -->
     <PackageReference Include="Zeptomoby.OrbitTools.Core" Version="2.1.0" />
     <PackageReference Include="Zeptomoby.OrbitTools.Orbit" Version="2.1.0" />
-    <!-- 声卡采集与电平处理（SSTV 解码由外部 QSSTV 子进程完成） -->
+    <!-- 声卡采集与电平处理（SSTV 解码为工程内自研引擎） -->
     <PackageReference Include="NAudio" Version="2.2.1" />
   </ItemGroup>
 
@@ -40,6 +43,8 @@
     <Compile Remove="SstvDiag\**\*.cs" />
     <Compile Remove="LevelProbe\**\*.cs" />
     <Compile Remove="RxEmbedTest\**\*.cs" />
+    <!-- 安卓移植工程（MAUI）独立编译，其 obj 生成的 AssemblyInfo 不能混进主工程 -->
+    <Compile Remove="android-port\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -61,8 +66,8 @@
     <Content Include="tools\ffmpeg\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- SSTV 待机测试卡占位图（loose 到 exe 同目录） -->
     <Content Include="app\sstv_testcard.jpg" Link="sstv_testcard.jpg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <!-- QSSTV-Experimental 外部解码子进程（headless 监听模式）：loose 到输出目录 qsstv\，排除进单文件 bundle；含 GPL COPYING / THIRD_PARTY_LICENSES -->
-    <Content Include="qsstv\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- SSTV 全流程已内置（采集/解调/解码/编码均为自研），无外部程序依赖；
+         exe 同目录的 sstv\incoming\ 仅用于存放解码出图与发射诊断日志（首次运行自动创建）。 -->
   </ItemGroup>
 
 </Project>
