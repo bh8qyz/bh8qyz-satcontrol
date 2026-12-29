@@ -20,7 +20,7 @@ namespace SatControl
     public partial class Form1 : Form
     {
         // 测试版序号：每出一次 dev 测试版递增，成品发布前清除
-        private const string AppVersion = "V0.0.5";
+        private const string AppVersion = "V0.0.6";
         private SerialPort _serial;
         private RadioCat _radio;    // 内置电台 CAT 直控（串口直连，替代外置 OmniRig）
         private RoundedGroupBox grpReserved; // 第三行通联日志卡（与上卡等宽）
@@ -240,7 +240,6 @@ namespace SatControl
         private Label lblBotTitle, lblBotA, lblBotB, lblBotMode;
         private Panel _botSpec;
         private Label _lblVideoUrl;
-        private Label _lblVideoDec;
         private bool _uiReady;
         private readonly List<(double Az, double El)> _skyTrack = new List<(double, double)>();
 
@@ -1843,22 +1842,23 @@ namespace SatControl
 
             // ---- 视频组内部：只留视频画面，占满整卡（连接 / 设置入口收进设备连接卡） ----
             if (grpVideo == null) return;
-            int innerW = colW - (int)(24 * sX);
-            int vTop = (int)(28 * sY);
+            // 画面在卡片内最大化：左右/底部只留极窄内边距，顶部留出卡片标题高度
+            int innerW = colW - (int)(8 * sX);
+            int vTop = (int)(24 * sY);
 
             // 图六：来源 / 地址 / 用户名 / 密码 / 时间戳 / 实时流 收进「设置」二级菜单，主界面隐藏
             foreach (System.Windows.Forms.Control c in new System.Windows.Forms.Control[]
             {
                 lblVideoSrc, cmbVideoSrc, _lblVideoUrl, txtVideoUrl,
                 lblVideoUser, txtVideoUser, lblVideoPwd, txtVideoPwd,
-                chkVideoStamp, chkVideoStream, _lblVideoDec
+                chkVideoStamp, chkVideoStream
             })
                 if (c != null) c.Visible = false;
 
             // 画面占满卡片底部以上的剩余高度（连接 / 设置按钮已移至设备连接卡）
-            int vBottom = grpVideo.Height - (int)(10 * sY);
+            int vBottom = grpVideo.Height - (int)(4 * sY);
             int picH = Math.Max((int)(90 * sY), vBottom - vTop);
-            pnlVideo.SetBounds((int)(12 * sX), vTop, innerW, picH);
+            pnlVideo.SetBounds((int)(4 * sX), vTop, innerW, picH);
             // 画面子控件填满容器；等比缩放居中，不变形、不留顶部偏移
             pbVideo.Dock = DockStyle.Fill;
             pbVideo.SizeMode = PictureBoxSizeMode.Zoom;
@@ -2084,19 +2084,6 @@ namespace SatControl
             // 来源只剩 RTSP 球机：本地 VFW 摄像头 / HTTP 快照 / MJPEG 三条来源已随 ffmpeg 一并移除
             cmbVideoSrc.Items.Add("RTSP 球机 (H.264)");
 
-            if (_lblVideoDec == null)
-            {
-                _lblVideoDec = new Label
-                {
-                    Text = "自研取流解码（无 ffmpeg）",
-                    AutoSize = true,
-                    ForeColor = Color.FromArgb(159, 179, 200),
-                    Font = new Font("Microsoft YaHei", 9F),
-                    TextAlign = ContentAlignment.MiddleLeft
-                };
-                grpVideo.Controls.Add(_lblVideoDec);
-            }
-
             var vini = Path.Combine(Application.StartupPath, "peizhi.ini");
             if (File.Exists(vini))
             {
@@ -2205,7 +2192,7 @@ namespace SatControl
             P(_lblVideoUrl, 10, 48); P(txtVideoUrl, 90, 45, 250, 24);
             P(lblVideoUser, 10, 82); P(txtVideoUser, 90, 79, 110, 24);
             P(lblVideoPwd, 210, 82); P(txtVideoPwd, 250, 79, 90, 24);
-            P(chkVideoStamp, 10, 116); P(_lblVideoDec, 150, 116);
+            P(chkVideoStamp, 10, 116);
 
             var btnOk = new Button { Text = "确定", Location = new Point((int)(150 * d), (int)(152 * d)), Size = new Size((int)(80 * d), (int)(26 * d)) };
             var btnCancel = new Button { Text = "取消", Location = new Point((int)(240 * d), (int)(152 * d)), Size = new Size((int)(80 * d), (int)(26 * d)) };
