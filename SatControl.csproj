@@ -13,12 +13,14 @@
     <Product>BH8QYZ的业余卫星追踪软件</Product>
     <Description>BH8QYZ 业余卫星追踪软件（SGP4 轨道解算 / CAT 电台控制 / PELCO-D 云台随动 / 内建 SSTV 解调解码）</Description>
     <Company>BH8QYZ</Company>
-    <Version>0.0.4</Version>
-    <AssemblyVersion>0.0.4.0</AssemblyVersion>
-    <FileVersion>0.0.4.0</FileVersion>
+    <Version>0.0.5</Version>
+    <AssemblyVersion>0.0.5.0</AssemblyVersion>
+    <FileVersion>0.0.5.0</FileVersion>
     <!-- 电台/云台均走串口直控（内置 CAT 驱动，不再依赖外置 OmniRig）；保持 x86 以兼容部分 32 位串口库 -->
     <PlatformTarget>x86</PlatformTarget>
     <Platforms>x86</Platforms>
+    <!-- 视频监控的自研解码链路用 unsafe 指针做 NV12→RGB 转换 -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>app\app.ico</ApplicationIcon>
     <!-- 嵌入 DPI 感知 manifest，避免被系统按 legacy DPI Unaware 启动导致高缩放错位 -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -62,8 +64,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- ffmpeg 解码桥接（RTSP H.264/H.265 取帧）随生成/发布目录复制 -->
-    <Content Include="tools\ffmpeg\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- 视频监控：自研 RTSP 取流 + 自研 MPEG-TS 封装 + Windows 自带 H.264 解码器，不依赖 ffmpeg.exe -->
     <!-- SSTV 待机测试卡占位图（loose 到 exe 同目录） -->
     <Content Include="app\sstv_testcard.jpg" Link="sstv_testcard.jpg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- SSTV 全流程已内置（采集/解调/解码/编码均为自研），无外部程序依赖；

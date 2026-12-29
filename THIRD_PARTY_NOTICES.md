@@ -2,7 +2,9 @@
 
 本项目主代码以 MIT 许可证发布（见 `LICENSE`）。以下第三方组件的许可证独立于本项目，分发时需同时遵守其条款。
 
-> 说明：SSTV 接收（FM 解调 / VIS 识别 / 逐行解码）与 SSTV 发射（编码）自 V0.0.3 开发版起为**本项目自研实现**，不再调用、也不随包分发 QSSTV-Experimental，因此本声明中已不含 GPL v3 的 QSSTV 相关内容。
+> 说明：SSTV 接收（FM 解调 / VIS 识别 / 逐行解码）与 SSTV 发射（编码）自 V0.0.3 开发版起为**本项目自研实现**，不调用、也不随包分发 QSSTV-Experimental。
+>
+> 视频监控的解码链路自 V0.0.5 起同样为**本项目自研实现**（自研 RTSP 客户端 + 自研 MPEG-TS 封装 + 调用 Windows 自带 Media Foundation 的 H.264 解码器），**不再随包分发 ffmpeg，也不再以子进程方式调用任何外部解码程序**。因此本声明中已不含 ffmpeg / x264 / x265 相关内容，也不再涉及随包分发 LGPL/GPL 二进制的义务。
 
 ## 一、NuGet 依赖
 
@@ -21,36 +23,27 @@ OrbitTools 并非标准开源许可证：版权人保留所有权利（All right
 
 ## 二、随包外部组件
 
-### ffmpeg（RTSP 取流，视频监控）
-- 许可证：**LGPL 2.1/3 与 GPL 混合**，具体以所用预编译构建为准；包内附带的 x264、x265 编解码库为 **GPL**。
-- 官方许可说明：https://ffmpeg.org/legal.html
-- 集成方式：外部可执行程序与运行库，随包位于 `tools/ffmpeg/`。
-- 合规提示：若所用构建含 GPL 组件，分发需提供对应源码；LGPL 部分应允许用户替换其库。本包使用预编译构建，未内附 ffmpeg COPYING 全文，分发前请对照官方仓库确认对应许可证与源码获取方式。
+**无。** 本版本发布包不再附带任何外部可执行程序（原 `tools/ffmpeg/` 已整体移除）。
+
+视频监控所需能力全部来自：
+1. 本项目自研代码（RTSP 取流、RTP 拆包、MPEG-TS 封装、NV12→RGB 转换）；
+2. Windows 操作系统自带的 Media Foundation 组件（`mfplat.dll` / `mfreadwrite.dll` 及其 H.264 解码器）。这些是操作系统的一部分，随 Windows 分发，本项目只调用、不再分发。
 
 ## 三、运行时与数据
 - 运行环境：.NET 8（运行时及基础库按其各自许可证随附分发）。
+- 系统组件：Windows Media Foundation（Windows 自带，仅限 Windows 10/11 使用；非 Windows 平台本功能不可用）。
 - 轨道数据：`tle.txt`、`celestrak_amateur.txt` 为公开卫星两行根数（来源 Celestrak / NORAD），使用受其服务条款约束；`satfreq.ini` 为自行整理的频率表。
 - SSTV 资源：`sstv_testcard.jpg` 为本项目自行生成的彩条测试卡，无第三方版权。
 
 ## 四、许可兼容性说明
-- 本项目主代码采用 MIT，宽松、可再分发；但上述第三方组件各自的许可证优先于本声明，尤其 **OrbitTools 的非商业限制** 与 **ffmpeg（含 x264/x265）的 LGPL/GPL** 需单独遵守。
+- 本项目主代码采用 MIT，宽松、可再分发；但上述第三方组件各自的许可证优先于本声明，尤其 **OrbitTools 的非商业限制** 需单独遵守。
+- 移除 ffmpeg 后，本包不再包含任何 LGPL/GPL 二进制，分发时的许可证义务面显著收窄（仅剩 NuGet 依赖与 OrbitTools 的授权范围问题）。
 - 本声明不构成法律意见；商用或对外大规模分发前，建议逐项对照各许可证原文并咨询专业人士。
 
-## 五、随发布包分发的 LGPL/GPL 义务与源码获取
+## 五、自研视频链路的来源说明
 
-本项目的 Release 发布包除主程序外，还随附独立的外部二进制组件（位于 `tools/ffmpeg/`）。主程序以外部可执行程序方式调用，未与其静态/动态链接，主代码不构成这些组件的衍生作品；但**随包分发这些二进制本身**仍须履行其对应许可证义务。
+为避免“自研”与“移植他人代码”混淆，此处如实说明实现来源：
 
-### 5.1 随包组件与上游源码入口
-
-| 随包组件 | 许可证 | 上游源码 / 构建入口 |
-| --- | --- | --- |
-| ffmpeg（`tools/ffmpeg/ffmpeg.exe` 及运行库） | LGPL 2.1/3 与 GPL 混合 | 官方下载 https://ffmpeg.org/download.html ；源码仓库 https://git.ffmpeg.org/ffmpeg.git |
-| x264 编码库（ffmpeg 构建内，GPL） | GPL | https://code.videolan.org/videolan/x264 |
-| x265 编码库（ffmpeg 构建内，GPL） | GPL | https://bitbucket.org/multicoreware/x265_git |
-
-### 5.2 源码要约（GPL v3 §6）
-
-本发布包未内附 ffmpeg 及其 GPL 组件的完整源码。自本版本发布之日起 **3 年内**，任何获取本发布包的人，均可通过仓库 Issues 联系作者（BH8QYZ），免费获取与本包所分发二进制对应的完整机器可读源码（或提供获取该源码所需的上游提交版本、构建清单与依赖说明）；LGPL 部分允许用户自行替换其运行库。
-
-### 5.3 随包许可文件
-- `tools/ffmpeg/NOTICE.txt`：ffmpeg 许可说明；分发前应补充对应 COPYING / LGPL 文本。
+- 自研部分：`Video/Auto/RtspClient.cs`（RTSP 协议状态机、Basic/Digest 鉴权、RTP over TCP 拆包、FU-A/STAP-A 重组）、`Video/Auto/TsMuxer.cs`（PAT/PMT/PES/CRC32 封装）、`Video/Auto/TsSegmentDecoder.cs`（按关键帧切段、调用 MF 解码、NV12 转 RGB）、`Video/Auto/RtspVideoEngine.cs`（重连与主备通道切换），均为本项目作者自行编写。
+- 外部调用：Windows Media Foundation 的 `MFCreateSourceReaderFromURL` 与系统 H.264 解码器，通过公开 COM 接口调用；接口定义（GUID、虚表槽位）依据微软公开文档，不包含任何第三方源代码。
+- 历史说明：V0.0.4 及更早版本通过外部 `ffmpeg.exe` 子进程取流，该组件已在 V0.0.5 完整移除（源码、配置项、文档声明一并清理）。

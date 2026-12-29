@@ -20,7 +20,7 @@ namespace SatControl
     public partial class Form1 : Form
     {
         // 测试版序号：每出一次 dev 测试版递增，成品发布前清除
-        private const string AppVersion = "V0.0.4";
+        private const string AppVersion = "V0.0.5";
         private SerialPort _serial;
         private RadioCat _radio;    // 内置电台 CAT 直控（串口直连，替代外置 OmniRig）
         private RoundedGroupBox grpReserved; // 第三行通联日志卡（与上卡等宽）
@@ -240,6 +240,7 @@ namespace SatControl
         private Label lblBotTitle, lblBotA, lblBotB, lblBotMode;
         private Panel _botSpec;
         private Label _lblVideoUrl;
+        private Label _lblVideoDec;
         private bool _uiReady;
         private readonly List<(double Az, double El)> _skyTrack = new List<(double, double)>();
 
@@ -1850,9 +1851,9 @@ namespace SatControl
             {
                 lblVideoSrc, cmbVideoSrc, _lblVideoUrl, txtVideoUrl,
                 lblVideoUser, txtVideoUser, lblVideoPwd, txtVideoPwd,
-                chkVideoStamp, chkVideoStream
+                chkVideoStamp, chkVideoStream, _lblVideoDec
             })
-                c.Visible = false;
+                if (c != null) c.Visible = false;
 
             // 画面占满卡片底部以上的剩余高度（连接 / 设置按钮已移至设备连接卡）
             int vBottom = grpVideo.Height - (int)(10 * sY);
@@ -2080,9 +2081,21 @@ namespace SatControl
             };
 
             cmbVideoSrc.DrawItem += CmbVideoSrc_DrawItem;
-            cmbVideoSrc.Items.Add("网络摄像头 (HTTP/JPEG)");
-            cmbVideoSrc.Items.Add("RTSP 球机 (H.264/H.265)");
-            foreach (var d in VideoMonitor.GetLocalDrivers()) cmbVideoSrc.Items.Add(d);
+            // 来源只剩 RTSP 球机：本地 VFW 摄像头 / HTTP 快照 / MJPEG 三条来源已随 ffmpeg 一并移除
+            cmbVideoSrc.Items.Add("RTSP 球机 (H.264)");
+
+            if (_lblVideoDec == null)
+            {
+                _lblVideoDec = new Label
+                {
+                    Text = "自研取流解码（无 ffmpeg）",
+                    AutoSize = true,
+                    ForeColor = Color.FromArgb(159, 179, 200),
+                    Font = new Font("Microsoft YaHei", 9F),
+                    TextAlign = ContentAlignment.MiddleLeft
+                };
+                grpVideo.Controls.Add(_lblVideoDec);
+            }
 
             var vini = Path.Combine(Application.StartupPath, "peizhi.ini");
             if (File.Exists(vini))
@@ -2090,16 +2103,14 @@ namespace SatControl
                 txtVideoUrl.Text = GetIniString(vini, "视频", "地址", "");
                 txtVideoUser.Text = GetIniString(vini, "视频", "用户", "");
                 txtVideoPwd.Text = GetIniString(vini, "视频", "密码", "");
-                chkVideoStream.Checked = GetIniString(vini, "视频", "实时流", "否") == "是";
-                var savedSrc = GetIniString(vini, "视频", "来源", "1");
-                cmbVideoSrc.SelectedIndex = int.TryParse(savedSrc, out var si) && si < cmbVideoSrc.Items.Count ? si : 1;
+                cmbVideoSrc.SelectedIndex = 0;
             }
             else
             {
                 txtVideoUrl.Text = "";
                 txtVideoUser.Text = "";
                 txtVideoPwd.Text = "";
-                cmbVideoSrc.SelectedIndex = 1;
+                cmbVideoSrc.SelectedIndex = 0;
             }
 
             _urlRaw = txtVideoUrl.Text.Trim();
@@ -2114,33 +2125,19 @@ namespace SatControl
             // 默认断开：启动时不自动取流，需要时由设备连接卡「连接」手动连接
         }
 
-        private async Task ToggleVideoAsync()
+        private Task ToggleVideoAsync()
         {
             if (_video.Connected)
             {
                 _video.Disconnect();
                 RefreshStateButtons();
-                return;
+                return Task.CompletedTask;
             }
 
             SaveVideoConfig();
-            if (cmbVideoSrc.SelectedIndex == 0)
-            {
-                await _video.ConnectHttpAsync(
-                    _urlRaw,
-                    txtVideoUser.Text.Trim(),
-                    txtVideoPwd.Text,
-                    chkVideoStream.Checked);
-            }
-            else if (cmbVideoSrc.SelectedIndex == 1)
-            {
-                _video.ConnectRtsp(_urlRaw, txtVideoUser.Text.Trim(), txtVideoPwd.Text);
-            }
-            else
-            {
-                _video.ConnectLocal(cmbVideoSrc.SelectedIndex - 2);
-            }
+            _video.ConnectRtsp(_urlRaw, txtVideoUser.Text.Trim(), txtVideoPwd.Text);
             RefreshStateButtons();
+            return Task.CompletedTask;
         }
 
         private void SaveVideoConfig()
@@ -2160,17 +2157,15 @@ namespace SatControl
                     if (!inVideo) keep.Add(raw);
                 }
                 keep.Add("[视频]");
-                keep.Add("来源=" + cmbVideoSrc.SelectedIndex);
                 keep.Add("地址=" + _urlRaw);
                 keep.Add("用户=" + txtVideoUser.Text.Trim());
                 keep.Add("密码=" + txtVideoPwd.Text);
-                keep.Add("实时流=" + (chkVideoStream.Checked ? "是" : "否"));
                 File.WriteAllLines(ini, keep);
             }
             catch { }
         }
 
-        /// <summary>视频设置二级菜单：来源 / 地址 / 用户名 / 密码 / 时间戳 / 实时流 在此录入，确定后写回配置。</summary>
+        /// <summary>视频设置二级菜单：地址 / 用户名 / 密码 / 时间戳 在此录入，确定后写回配置（解码链路为自研，无外部程序）。</summary>
         private void OpenVideoSettings()
         {
             if (_vidDlg != null && !_vidDlg.IsDisposed) { _vidDlg.Show(); _vidDlg.Activate(); return; }
@@ -2210,7 +2205,7 @@ namespace SatControl
             P(_lblVideoUrl, 10, 48); P(txtVideoUrl, 90, 45, 250, 24);
             P(lblVideoUser, 10, 82); P(txtVideoUser, 90, 79, 110, 24);
             P(lblVideoPwd, 210, 82); P(txtVideoPwd, 250, 79, 90, 24);
-            P(chkVideoStamp, 10, 116); P(chkVideoStream, 150, 116);
+            P(chkVideoStamp, 10, 116); P(_lblVideoDec, 150, 116);
 
             var btnOk = new Button { Text = "确定", Location = new Point((int)(150 * d), (int)(152 * d)), Size = new Size((int)(80 * d), (int)(26 * d)) };
             var btnCancel = new Button { Text = "取消", Location = new Point((int)(240 * d), (int)(152 * d)), Size = new Size((int)(80 * d), (int)(26 * d)) };

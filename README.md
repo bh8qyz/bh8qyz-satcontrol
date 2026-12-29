@@ -2,7 +2,7 @@
 
 BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面端，面向个人卫星通联：轨道解算、3D 天图、电台 CAT 直控、云台随动、SSTV 接收、视频监控与通联日志。
 
-> **许可与合规提示**：本项目自有代码为 MIT；但捆绑了仅可非商业使用的 OrbitTools 与 LGPL/GPL 混合的 ffmpeg，**整体不满足 OSI 开源定义，不可自由商用**。详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+> **许可与合规提示**：本项目自有代码为 MIT；捆绑了仅可非商业使用的 OrbitTools（NuGet 依赖）。视频监控与 SSTV 均为自研实现，**不再附带 ffmpeg 等外部可执行程序**，因此本包不含任何 LGPL/GPL 二进制。整体仍因 OrbitTools 的非商业限制而不满足 OSI 开源定义，不可自由商用。详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ## 功能一览
 
@@ -11,7 +11,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 - **电台 CAT**：串口直控（不依赖 OmniRig），支持 Icom CI-V 与 Yaesu ASCII 两类协议；Split 上下行频率、模式、滤波、CTCSS 发射亚音、S 表读数
 - **云台随动**：PELCO-D 协议 RS485 云台开环跟踪，档位转速标定、前馈提前量、结束自动归位
 - **SSTV 接收**：进程内自研解码器（Robot / Martin / Scottie / PD 全模式，VIS 自动识别），逐行实时出图 + 收完整帧落盘，真实电平条
-- **视频监控**：ffmpeg 拉取 RTSP（H.264/H.265 → MJPEG），或直接读取 HTTP MJPEG 流
+- **视频监控**：自研 RTSP 取流 + 自研 MPEG-TS 封装 + Windows 自带 H.264 解码出图，**无 ffmpeg、无外部程序**（延迟约 6.5~8.6 秒，取决于相机关键帧间隔）
 - **通联日志**：手工记录 QSO，本地保存，CSV / ADIF 导出
 
 ## 运行环境
@@ -69,8 +69,9 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 
 ### 摄像头
 
-- **RTSP 球机**：ffmpeg 子进程把 H.264/H.265 流转成 MJPEG 帧，带断线看门狗自动重连。
-- **HTTP MJPEG**：直连摄像头 Web/MJPEG 地址，Basic 认证。
+- **RTSP 球机（唯一来源）**：自研 RTSP 客户端取流（TCP 交织、Basic/Digest 鉴权）→ 自研 MPEG-TS 封装 → 按关键帧切段 → Windows 自带 Media Foundation 解析与 H.264 解码出图。不调用任何外部程序，主通道连续两次拉不起会自动切备用通道（`ch00_0` ↔ `ch00_1`），断流 3 秒判定后自动重连。
+- **延迟说明**：端到端延迟约 **6.5~8.6 秒**。原因是相机关键帧间隔为 6 秒，段必须写完关闭后系统解码器才能打开，天然差一个关键帧周期；这是本方案的固有代价，不是故障。
+- **拍照**：保存当前预览帧（原始分辨率，1280×720）。
 - 地址、账号、密码在 `peizhi.ini` 的 `[视频]` 分组填写（不入仓）。
 
 ### SSTV 接收
@@ -93,8 +94,8 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
        │              │              │              │
 ┌──────┴─────┐ ┌─────┴──────┐ ┌──┴──────────┐ ┌──┴─────────┐
 │ 电台        │ │ 云台 PELCO-D│ │ 摄像头       │ │ USB 声卡   │
-│ FT-991A/    │ │ 地址1 9600 │ │ RTSP/HTTP   │ │ ← 音频线   │
-│ IC-705      │ │ 8N1 开环   │ │ MJPEG 局域网│ └────────────┘
+│ FT-991A/    │ │ 地址1 9600 │ │ RTSP 局域网 │ │ ← 音频线   │
+│ IC-705      │ │ 8N1 开环   │ │ 自研解码    │ └────────────┘
 └────────────┘ └─────────────┘ └─────────────┘
 ```
 
@@ -102,7 +103,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 | --- | --- | --- |
 | 电台 CAT | 串口 / USB 转串口 | 软件按协议（Yaesu ASCII / Icom CI-V）读写频率、模式、Split、亚音、S 表；端口与波特率在 `[电台]` 配置 |
 | 云台随动 | RS485（USB 转 RS485 适配器） | PELCO-D 地址 `1`、`9600 8N1`，A/B 线勿接反、共地；无位置反馈，开环随动 |
-| 摄像头 | 局域网 WIFI | RTSP（ffmpeg 转 MJPEG）或 HTTP MJPEG；地址/账号/密码在 `[视频]` 配置 |
+| 摄像头 | 局域网 WIFI | RTSP（自研取流 + 系统解码，无外部程序）；地址/账号/密码在 `[视频]` 配置 |
 | 音频（SSTV） | 声卡 / USB 音频设备 | 电台 USB 声卡的接收音频被软件直接采集，进程内解调解码 |
 
 > 电台与云台各自占用一个串口；摄像头走网络，不占串口。音频线只在 SSTV 接收时接入。
@@ -122,11 +123,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 
 ### 外部组件（不随源码仓库分发）
 
-| 组件 | 放置位置 | 许可 |
-| --- | --- | --- |
-| ffmpeg 可执行文件 | 输出目录 `ffmpeg.exe` 或 `tools/ffmpeg/ffmpeg.exe` | LGPL/GPL，按 ffmpeg 许可证 |
-
-> 视频监控依赖的预编译 `tools/ffmpeg/` 随 Release 附带；源码仓库本身不含该二进制（已被 `.gitignore` 排除）。其 LGPL/GPL 分发义务见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+**无。** 自 V0.0.5 起视频监控改为自研取流 + 系统 Media Foundation 解码，`tools/ffmpeg/` 已整体删除；发布包不再附带任何外部可执行程序。Windows 自带的 Media Foundation 属于操作系统组件，不需要单独安装或分发。
 
 ## SSTV 解码：自研实现（不再引用 QSSTV）
 
@@ -144,7 +141,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 | --- | --- |
 | `Control/` | PELCO-D 帧构造与解析、电台 CAT 协议、通联日志 |
 | `Orbit/` | SGP4 解算、3D 天图、Orbitron 数据读取 |
-| `Video/` | RTSP / HTTP MJPEG 视频取流 |
+| `Video/` | RTSP 视频取流；`Video/Auto/` 为自研取流解码链路（RTSP 客户端 / TS 封装 / 段解码 / 引擎） |
 | `Sstv/` | 内建 SSTV 接收宿主（采集/解调/解码接线）与电平表；`Sstv/Engine/` 为解码与编码引擎源码 |
 | `app/` | 程序图标、SSTV 测试卡 |
 | `SatControl.csproj` | 工程定义与外部组件打包规则 |
@@ -157,7 +154,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 - `[电台]`：型号、协议（Icom / Yaesu）、串口、波特率、CI-V 编号
 - `[串口]`：云台串口与波特率
 - `[云台]`：地址、行程/限位、角速度、档位转速、提前量、归位设置
-- `[视频]`：流地址、账号、密码、是否实时流
+- `[视频]`：RTSP 地址、账号、密码（来源固定为 RTSP 球机）
 - `[台站]`：本站呼号
 
 ## 构建与发布
@@ -170,7 +167,7 @@ dotnet build SatControl.csproj -c Release -p:Platform=x86
 dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 ```
 
-发布后把 `tools/ffmpeg/` 放到输出目录对应位置（SSTV 已内建，不需要再放 qsstv）。
+发布后无需再放任何外部组件（SSTV 与视频解码均已内建）。
 
 ## 合法使用与免责声明
 
@@ -183,11 +180,22 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 - 主代码：**MIT License**，见 [`LICENSE`](LICENSE)；版权 © 2026 BH8QYZ。
 - 第三方组件许可清单、版权归属与合规提示：见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-- 重点注意：轨道解算库 **OrbitTools 仅限非商业使用**（商用需联系作者授权）；SSTV 解码为**工程内自研实现**（MIT），不再依赖 QSSTV；ffmpeg 为 LGPL/GPL 混合。
+- 重点注意：轨道解算库 **OrbitTools 仅限非商业使用**（商用需联系作者授权）；SSTV 解码与视频取流解码均为**工程内自研实现**（MIT），不依赖 QSSTV / ffmpeg；本包不含任何 LGPL/GPL 二进制。
 
 本项目为个人业余无线电自用工具，硬件驱动、标定参数与默认值按本机设备整理，移植到其他电台/云台时需重新标定。软件按"现状"提供，不保证适用于所有设备；各第三方组件许可证优先于本项目，商用或对外大规模分发前请对照其原文并咨询专业人士。
 
 ## 更新记录
+
+### V0.0.5（2026-12-30）
+- **视频监控彻底不带 ffmpeg.exe**：RTSP 通道由「ffmpeg 子进程转 MJPEG」改为**自研链路**——自研 RTSP 客户端（TCP 交织、Basic/Digest 鉴权、RTP FU-A/STAP-A 重组）→ 自研 MPEG-TS 封装（PAT/PMT/PES/CRC32）→ 按关键帧切段写入临时文件 → 调用 Windows 自带 Media Foundation（TS 解析 + H.264 解码器）出 NV12 → 转 RGB 上屏。工程内 `Video/Auto/` 为全部源码。
+- **界面零改动**：视频卡尺寸、位置、画面比例（Zoom 等比）、按钮与状态行文案位置全部保持原样；来源下拉只剩「RTSP 球机 (H.264)」，`[视频] 实时流` 复选框位置改为静态说明「自研取流解码（无 ffmpeg）」。
+- **三条旧来源随 ffmpeg 一并移除**：本地 VFW 摄像头（avicap32）、HTTP 快照轮询、HTTP MJPEG 长连接三套代码全部删除；视频模块只保留 RTSP。
+- **拍照口径不变**：仍保存当前预览帧，只是现在存的是 1280×720 原始分辨率（旧版被 ffmpeg 缩到 640 宽）。
+- **保留原版容错行为**：断流判定（3 秒无图 / 8 秒无媒体包）、0.8 秒后自动重连、主通道连续两次拉不起自动切备用通道（`ch00_0` ↔ `ch00_1`），状态提示文案沿用原版风格。
+- **延迟说明（固有代价）**：端到端延迟约 6.5~8.6 秒，由相机 6 秒关键帧间隔决定；旧 ffmpeg 方案约 1 秒。这是本方案的硬限制，非缺陷。
+- **工程清理**：删除 `tools/ffmpeg/`（35 MB）、`FindFfmpeg()` 与全部 ffmpeg 进程代码、`csproj` 里的 ffmpeg 复制项；`THIRD_PARTY_NOTICES.md` 移除 ffmpeg / x264 / x265 全部章节，README 同步改写；新增 `<AllowUnsafeBlocks>`（NV12→RGB 转换需要）。
+- **临时目录**：切段文件改放 `%LOCALAPPDATA%\SatControl\rtspseg\`，退出即删，启动时清理 1 天前的残留。
+- 实测（x86 进程）：300 秒连续运行、5 次强制断流全部自动恢复、15 fps 稳定、1280×720、内存无增长。
 
 ### V0.0.4（2026-12-29）
 - **SSTV 解码改为进程内自研实现**：删除 `Sstv/QsstvHost.cs` 与 `qsstv/` 外部程序依赖，改用 winmm 采集电台 USB 声卡 + 进程内 FM 解调 / VIS 识别 / 逐行解码；主卡布局、按钮、电平条与出图位置完全不变，出图仍落在同一位置（目录名后来改为 `sstv/incoming/`）。
@@ -197,7 +205,7 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
   - **SPLIT 控制修正（实测）**：FT-991A 的 `QS;` 是「快速分裂＝打开异频」，不是 toggle，之前按 toggle 用导致每次发射前反而把异频打开；`ST0/ST1/FT0/FT1` 该机一律回 `?;`。现改为开=`QS;`、关=`FT2;`，并用 `FT;`（`FT0`=直频 / `FT1`=异频）回读校验。IC-705 用 CI-V `0F 01/0F 00`，`0F` 回读同样做校验。
   - SSTV 卡标题由「SSTV 接收」改为「SSTV 接收和发射」，卡片尺寸与三按钮布局不变。
 - **直频发射的 VFO-B / 5kHz 偏移修正**：直频准备时把 VFO-A 与 VFO-B **都**写成当前下行频率（不论电台键控落在哪个 VFO，发出去都是 437.800000），并在发射期间冻结卫星随动推频；异频改为「先开 SPLIT、再写 VFO-B」，因为 FT-991A 的 `QS;`（快速分裂）会给 VFO-B 加分裂偏移——实测 145.990→145.995，直频时则表现为 437.800→**437.805**；发射结束把 VFO-B 明确写回发射前的值，再交回随动。
-- **本地清理**：删除源码目录与 bin 下共 4 份 QSSTV-Experimental 程序副本（约 737 MB），exe 同目录只保留数据目录（出图与发射诊断日志，现名 `sstv\incoming\`）；`THIRD_PARTY_NOTICES.md` 去掉 QSSTV / GPL v3 章节，只剩 ffmpeg 的 LGPL/GPL 部分。
+- **本地清理**：删除源码目录与 bin 下共 4 份 QSSTV-Experimental 程序副本（约 737 MB），exe 同目录只保留数据目录（出图与发射诊断日志，现名 `sstv\incoming\`）；`THIRD_PARTY_NOTICES.md` 去掉 QSSTV / GPL v3 章节（当时只剩 ffmpeg 的 LGPL/GPL 部分，该部分已在 V0.0.5 一并移除）。
 - **数据目录改名 `qsstv\incoming\` → `sstv\incoming\`**：QSSTV 程序早已删除，只剩目录名带旧名字。现已把 exe 同目录的历史解码图、原始录音与诊断日志整体迁移到 `sstv\incoming\`，删除旧 `qsstv\` 目录，代码中全部路径与相关注释同步改为 `sstv\incoming`（含发射窗默认图、图片选择框起始目录、`tx-debug.log`、解码宿主与电平表日志目录）。
 - **IC-705 也能发射**：CI-V 键控改为 `1C 00 01 / 1C 00 00`（`1C 01` 会被电台回 `FA`），数据模式映射到 FM-D（`26 00 05 01`），并支持读 `15 11` 发射功率表。发射窗会按当前电台自动选对应 USB 声卡（991A 用 4- 那组、705 用 2- 那组），模式/电平/设备按型号记进 `peizhi.ini`。
 - 电台连接改为「回读频率验证」：串口能打开但电台不应答（例如型号/端口填错）会直接判失败并提示，不再显示假的「电台 已连」。改型号时自动带出该机常用端口与波特率（COM4/38400、COM9/19200）。
