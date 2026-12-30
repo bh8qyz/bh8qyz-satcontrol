@@ -13,9 +13,9 @@
     <Product>BH8QYZ的业余卫星追踪软件</Product>
     <Description>BH8QYZ 业余卫星追踪软件（SGP4 轨道解算 / CAT 电台控制 / PELCO-D 云台随动 / 内建 SSTV 解调解码）</Description>
     <Company>BH8QYZ</Company>
-    <Version>0.0.8</Version>
-    <AssemblyVersion>0.0.8.0</AssemblyVersion>
-    <FileVersion>0.0.8.0</FileVersion>
+    <Version>0.0.9</Version>
+    <AssemblyVersion>0.0.9.0</AssemblyVersion>
+    <FileVersion>0.0.9.0</FileVersion>
     <!-- 电台/云台均走串口直控（内置 CAT 驱动，不再依赖外置 OmniRig）；保持 x86 以兼容部分 32 位串口库 -->
     <PlatformTarget>x86</PlatformTarget>
     <Platforms>x86</Platforms>

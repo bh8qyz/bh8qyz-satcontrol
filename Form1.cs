@@ -20,7 +20,7 @@ namespace SatControl
     public partial class Form1 : Form
     {
         // 测试版序号：每出一次 dev 测试版递增，成品发布前清除
-        private const string AppVersion = "V0.0.8";
+        private const string AppVersion = "V0.0.9";
         private SerialPort _serial;
         private RadioCat _radio;    // 内置电台 CAT 直控（串口直连，替代外置 OmniRig）
         private RoundedGroupBox grpReserved; // 第三行通联日志卡（与上卡等宽）
@@ -288,6 +288,105 @@ namespace SatControl
             ApplyLayout();
             // 推迟到 Load（句柄已创建）再应用主题，避免输入框背景在句柄创建前被系统重置为白底
             this.Load += (s, e) => ApplyTheme(_themeKey);
+
+            // 启动后台查一次 GitHub 最新 Release，发现新版只写状态栏，不打扰操作
+            this.Load += async (s, e) => await CheckLatestReleaseAsync();
+            // 电台设置几个输入框的读屏/自动化名原先跟着框内文字跑（型号框被读成“发射频率”），这里显式命名
+            this.Load += (s, e) =>
+            {
+                try
+                {
+                    if (txtRigModel != null) txtRigModel.AccessibleName = "电台型号";
+                    if (cmbRigIndex != null) cmbRigIndex.AccessibleName = "CAT 串口";
+                    if (cmbRadioBaud != null) cmbRadioBaud.AccessibleName = "通信波特率";
+                    if (txtRigRx != null) txtRigRx.AccessibleName = "接收频率 MHz";
+                    if (txtRigTx != null) txtRigTx.AccessibleName = "发射频率 MHz";
+                }
+                catch { }
+            };
+            SstvHousekeeping();
+        }
+
+        /// <summary>对比 GitHub 最新 Release 与本地版本，只在状态栏提示。</summary>
+        private async System.Threading.Tasks.Task CheckLatestReleaseAsync()
+        {
+            try
+            {
+                using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) })
+                {
+                    http.DefaultRequestHeaders.UserAgent.ParseAdd("SatControl/" + AppVersion.TrimStart('V', 'v'));
+                    // 本项目按 pre-release 发布，/releases/latest 会漏掉，取列表自己比版本号
+                    var json = await http.GetStringAsync("https://api.github.com/repos/bh8qyz/bh8qyz-satcontrol/releases?per_page=10");
+                    string best = "";
+                    using (var doc = System.Text.Json.JsonDocument.Parse(json))
+                    {
+                        foreach (var rel in doc.RootElement.EnumerateArray())
+                        {
+                            if (!rel.TryGetProperty("tag_name", out var tag)) continue;
+                            var v = (tag.GetString() ?? "").Trim();
+                            if (v.Length == 0) continue;
+                            if (best.Length == 0 || CompareVer(v, best) > 0) best = v;
+                        }
+                    }
+                    if (best.Length == 0) return;
+                    if (CompareVer(best, AppVersion) > 0)
+                    {
+                        _newerVersion = best;
+                        SatControl.Log.Info("[update] GitHub 最新 " + best + "，本地 " + AppVersion + "，状态栏已提示");
+                        UpdateStatus();
+                        UpdateRadioStatus();
+                    }
+                    else
+                    {
+                        SatControl.Log.Info("[update] 已是最新：GitHub " + best + " / 本地 " + AppVersion);
+                    }
+                }
+            }
+            catch (Exception ex) { SatControl.Log.Info("[update] 检查更新失败（可忽略）：" + ex.Message); }
+        }
+
+        /// <summary>把 "V0.0.10" 这类版本串逐段比较，返回 &gt;0 表示 a 比 b 新。</summary>
+        private static int CompareVer(string a, string b)
+        {
+            static int[] Parts(string v)
+            {
+                v = (v ?? "").Trim().TrimStart('V', 'v');
+                var seg = v.Split('.');
+                var r = new int[3];
+                for (int i = 0; i < 3 && i < seg.Length; i++) int.TryParse(seg[i], out r[i]);
+                return r;
+            }
+            var pa = Parts(a); var pb = Parts(b);
+            for (int i = 0; i < 3; i++)
+                if (pa[i] != pb[i]) return pa[i].CompareTo(pb[i]);
+            return 0;
+        }
+
+        /// <summary>SSTV 落盘目录保洁：解码图超过 500 张时只删 30 天以前最旧的，tx-debug.log 超过 2 MB 就重开。</summary>
+        private void SstvHousekeeping()
+        {
+            try
+            {
+                var dir = Path.Combine(Application.StartupPath, "sstv", "incoming");
+                if (!Directory.Exists(dir)) return;
+
+                var pics = Directory.GetFiles(dir, "*.png");
+                if (pics.Length > 500)
+                {
+                    var old = pics.Select(f => new FileInfo(f))
+                                  .Where(f => (DateTime.Now - f.LastWriteTime).TotalDays > 30)
+                                  .OrderBy(f => f.LastWriteTime)
+                                  .Take(pics.Length - 400)
+                                  .ToList();
+                    foreach (var f in old) { try { f.Delete(); } catch { } }
+                    if (old.Count > 0) SatControl.Log.Info(string.Format("[sstv] 清理 {0} 张 30 天前的解码图，剩余 {1} 张", old.Count, pics.Length - old.Count));
+                }
+
+                var log = Path.Combine(dir, "tx-debug.log");
+                if (File.Exists(log) && new FileInfo(log).Length > 2L * 1024 * 1024)
+                    File.Delete(log);
+            }
+            catch (Exception ex) { SatControl.Log.Warn("[sstv] 保洁失败：" + ex.Message); }
         }
 
         /// <summary>刷新主窗口标题。</summary>
@@ -929,6 +1028,84 @@ namespace SatControl
             }
             grpPass.Controls.Add(_dgPass);
             lstPass.Visible = false;
+
+            // 过境卡标题栏右侧的星历年龄（只新增一个小标签，不动任何既有控件的位置与尺寸）
+            _lblTleAge = new Label
+            {
+                Name = "lblTleAge",
+                AutoSize = false,
+                TextAlign = ContentAlignment.MiddleRight,
+                ForeColor = Color.FromArgb(159, 179, 200),
+                Font = new Font("Microsoft YaHei", 8.5F),
+                BackColor = Color.Transparent,
+                Text = ""
+            };
+            grpPass.Controls.Add(_lblTleAge);
+            _lblTleAge.BringToFront();
+
+            // 单击某次过境 → 状态栏给出这次过境的完整参数；双击 → 云台按这次过境峰值指向
+            _dgPass.CellClick += (s, e) => SelectPassRow(e.RowIndex);
+            _dgPass.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) PointAtPass(e.RowIndex); };
+        }
+
+        /// <summary>过境卡标题栏右侧的「星历 N 天」标签（超过 7 天提示更新）。</summary>
+        private Label _lblTleAge;
+
+        private void UpdateTleAgeLabel()
+        {
+            if (_lblTleAge == null || _lblTleAge.IsDisposed) return;
+            if (_tracker == null) { _lblTleAge.Text = ""; return; }
+            int age = _tracker.OldestTleDays;
+            if (age < 0) { _lblTleAge.Text = ""; return; }
+            _lblTleAge.Text = age > 7
+                ? string.Format("星历 {0} 天 · 建议更新", age)
+                : string.Format("星历 {0} 天", age);
+            _lblTleAge.ForeColor = age > 7 ? Color.FromArgb(255, 176, 96) : Color.FromArgb(159, 179, 200);
+        }
+
+        /// <summary>过境预报缓存：与表格行一一对应，供点击定位/模拟过境使用。</summary>
+        private List<PassEntry> _passesCache;
+        private int _selPassIdx = -1;
+        /// <summary>已选过境的紧凑摘要，挂在状态栏尾巴上（实时刷新每秒重写状态栏，必须跟着一起重画才不会被冲掉）。</summary>
+        private string _selPassText = "";
+
+        /// <summary>点选某次过境：状态栏带出该次过境的峰值与时长，模拟过境/双击指向都按这一次走。</summary>
+        private void SelectPassRow(int rowIndex)
+        {
+            if (_passesCache == null || rowIndex < 0 || rowIndex >= _passesCache.Count)
+            {
+                _selPassIdx = -1;
+                _selPassText = "";
+                UpdateRadioStatus();
+                return;
+            }
+            _selPassIdx = rowIndex;
+            var p = _passesCache[rowIndex];
+            _selPassText = string.Format("过境#{0} {1:MM-dd HH:mm} 峰值{2:F0}° 时长{3:F0}分",
+                rowIndex + 1, p.MaxElUtc.ToLocalTime(), p.MaxEl, p.DurationMin);
+            UpdateRadioStatus();
+        }
+
+        /// <summary>双击过境：让云台直接指向该次过境最大仰角时的方位/仰角（不启动跟踪）。</summary>
+        private void PointAtPass(int rowIndex)
+        {
+            if (_passesCache == null || rowIndex < 0 || rowIndex >= _passesCache.Count) return;
+            var p = _passesCache[rowIndex];
+            // 峰值方位用该次过境升/落方位的中间角近似，仰角取最大仰角
+            double az = Norm360(MidAzimuth(p.RiseAz, p.SetAz));
+            double el = Math.Max(0, p.MaxEl);
+            _tgtAz = az;
+            _tgtEl = el;
+            _tgtValid = true;
+            _selPassText = string.Format("指向过境#{0} {1:F0}°/{2:F0}°", rowIndex + 1, az, el);
+            UpdateRadioStatus();
+        }
+
+        /// <summary>两个方位角的中间角（处理跨 0°/360°）。</summary>
+        private static double MidAzimuth(double a, double b)
+        {
+            double d = ((b - a) % 360 + 540) % 360 - 180;
+            return (a + d / 2 + 360) % 360;
         }
 
         /// <summary>二级参数入口：电台 / 云台参数已常驻主界面第三行左右两栏；本弹窗为同深色风格说明窗。</summary>
@@ -1489,7 +1666,7 @@ namespace SatControl
                 Mode = mode
             };
             _qsoList.Add(rec);
-            try { QsoLogStore.Save(QsoLogPath, _qsoList); } catch { }
+            try { QsoLogStore.Save(QsoLogPath, _qsoList); } catch (Exception ex) { SatControl.Log.Error("[qso] 保存通联日志失败", ex); }
             _qsoPage = _qsoList.Count - 1;
             RenderCurrent();
             _txtCall.Focus();
@@ -1542,7 +1719,7 @@ namespace SatControl
                 Title = "导出通联日志 ADIF"
             };
             if (dlg.ShowDialog() != DialogResult.OK) return;
-            try { QsoLogStore.ExportAdif(dlg.FileName, _qsoList, _callSign); MessageBox.Show("已导出：" + dlg.FileName); }
+            try { QsoLogStore.ExportAdif(dlg.FileName, _qsoList, _callSign, QsoLogStore.ToGrid(_qthLat, _qthLon)); MessageBox.Show("已导出（含 BAND / PROP_MODE=SAT / 本台网格）：" + dlg.FileName); }
             catch (Exception ex) { MessageBox.Show("导出失败：" + ex.Message); }
         }
 
@@ -1776,6 +1953,12 @@ namespace SatControl
                 _dgPass.RowTemplate.Height = rowH;
                 foreach (System.Windows.Forms.DataGridViewRow pr in _dgPass.Rows)
                     pr.Height = rowH;
+            }
+            if (_lblTleAge != null && grpPass != null)
+            {
+                int w = Math.Min((int)(230 * sX), grpPass.Width - (int)(130 * sX));
+                _lblTleAge.SetBounds(grpPass.Width - w - (int)(10 * sX), (int)(2 * sY), w, (int)(24 * sY));
+                _lblTleAge.Font = new Font("Microsoft YaHei", 8.5F);
             }
 
             // 第三行四栏（与上两行卡片等宽）：电台参数 / 991A 面板 / 待定功能预留 / 云台参数
@@ -2091,7 +2274,7 @@ namespace SatControl
             {
                 txtVideoUrl.Text = GetIniString(vini, "视频", "地址", "");
                 txtVideoUser.Text = GetIniString(vini, "视频", "用户", "");
-                txtVideoPwd.Text = GetIniString(vini, "视频", "密码", "");
+                txtVideoPwd.Text = Secret.Decode(GetIniString(vini, "视频", "密码", ""));
                 _videoAutoConnect = GetIniString(vini, "视频", "自动连接", "否") == "是";
                 cmbVideoSrc.SelectedIndex = 0;
             }
@@ -2170,11 +2353,11 @@ namespace SatControl
                 keep.Add("[视频]");
                 keep.Add("地址=" + _urlRaw);
                 keep.Add("用户=" + txtVideoUser.Text.Trim());
-                keep.Add("密码=" + txtVideoPwd.Text);
+                keep.Add("密码=" + Secret.Encode(txtVideoPwd.Text));
                 keep.Add("自动连接=" + (_videoAutoConnect ? "是" : "否"));
                 File.WriteAllLines(ini, keep);
             }
-            catch { }
+            catch (Exception ex) { SatControl.Log.Error("[cfg] 保存视频设置失败", ex); }
         }
 
         /// <summary>视频设置二级菜单：地址 / 用户名 / 密码 / 时间戳 在此录入，确定后写回配置（解码链路为自研，无外部程序）。</summary>
@@ -2320,11 +2503,11 @@ namespace SatControl
                 keep.Add("发射方式=" + (_txSimplex ? "直频" : "异频"));
                 File.WriteAllLines(ini, keep);
             }
-            catch { }
+            catch (Exception ex) { SatControl.Log.Error("[cfg] 保存 SSTV 设置失败", ex); }
         }
 
         /// <summary>内建解码器支持的 SSTV 模式短名列表（自动识别 + 全模式）。</summary>
-        private List<string> QsstvListModes()
+        private List<string> SstvModeList()
         {
             var list = new List<string> { SstvModes.AutoName };
             foreach (var m in SstvModes.All) list.Add(m.Name);
@@ -2365,7 +2548,7 @@ namespace SatControl
 
             var lblMode = new Label { Text = "接收模式", Left = (int)(16 * d), Width = (int)(130 * d), Height = (int)(24 * d), AutoSize = false, ForeColor = skin.Text, TextAlign = ContentAlignment.MiddleLeft, Font = lblFont };
             var cboMode = new ComboBox { Left = (int)(152 * d), Width = (int)(266 * d), DropDownStyle = ComboBoxStyle.DropDownList };
-            foreach (var m in QsstvListModes()) cboMode.Items.Add(m);
+            foreach (var m in SstvModeList()) cboMode.Items.Add(m);
             if (string.IsNullOrWhiteSpace(_sstvMode)) cboMode.SelectedIndex = 0;
             else
             {
@@ -2469,6 +2652,8 @@ namespace SatControl
         /// <summary>发射前 VFO-B 的原频率，发射结束按它复原（Yaesu QS 会给 B 加 5kHz 偏移）。</summary>
         private double _sstvPrevBHz = double.NaN;
         private volatile bool _txCancel;
+        /// <summary>发射线程正在跑（含放音与松键后的复原）；关窗口时据此拦截，避免半路退出把电台留在发射态。</summary>
+        private volatile bool _sstvTxActive;
 
         /// <summary>发射 SSTV：把图片编成 Robot/Martin/Scottie/PD 音频，经 991A 的 USB 声卡送出，并用 CAT 键控 PTT。</summary>
         /// <summary>当前卫星/中继下行频率（Hz，含多普勒）；无频道返回 0。</summary>
@@ -2826,6 +3011,7 @@ namespace SatControl
                 var src = _txSrc;
 
                 _txCancel = false;
+                _sstvTxActive = true;
                 btnStart.Enabled = false;
                 btnStart.Text = "发射中…";
                 lblState.Text = "正在编码…";
@@ -2905,6 +3091,7 @@ namespace SatControl
                         if (!string.IsNullOrEmpty(oldMode)) { try { _radio.SetMode(oldMode); } catch { } }
                         if (prepared) { try { RestoreAfterSstv(txState); } catch { } }
                         _sstvTxHold = false;   // 兜底解除冻结（没走 restore 也要恢复随动）
+                        _sstvTxActive = false;
                         TxLog($"结束：松键={(keyed ? "已发" : "无需")} 现模式={_radio.ReadMode()}");
                         try { if (wasListening && _sstvHost != null && _sstvHost.State != ListenState.Listening) ToggleSstv(); } catch { }
                         Ui(() =>
@@ -4058,7 +4245,7 @@ namespace SatControl
                 }
                 File.WriteAllLines(ini, keep);
             }
-            catch { }
+            catch (Exception ex) { SatControl.Log.Error("[cfg] 保存主配置失败", ex); }
         }
 
         // ---------- 星历（TLE）在线更新 ----------
@@ -4999,8 +5186,12 @@ namespace SatControl
             if (_cur == null || _tracker == null) return;
 
             var passes = _tracker.PredictPasses(_cur.Name, DateTime.UtcNow, _minEl, 48);
+            _passesCache = passes;
+            if (_selPassIdx >= passes.Count) { _selPassIdx = -1; _selPassText = ""; }
             if (passes.Count == 0)
             {
+                _selPassIdx = -1;
+                _selPassText = "";
                 _dgPass.Rows.Add("—", "—", "—", "—",
                     _tracker.HasTle(_cur.Name) ? "无过境" : "无 TLE");
             }
@@ -5089,8 +5280,8 @@ namespace SatControl
         {
             LogGimbal("关闭串口");
             StopManualHold();
-            try { if (_serial != null && _serial.IsOpen) _serial.Close(); } catch { }
-            try { _serial?.Dispose(); } catch { }
+            try { if (_serial != null && _serial.IsOpen) _serial.Close(); } catch (Exception ex) { SatControl.Log.Warn("[gimbal] 关闭串口异常：" + ex.Message); }
+            try { _serial?.Dispose(); } catch (Exception ex) { SatControl.Log.Warn("[gimbal] 释放串口异常：" + ex.Message); }
             _serial = null;
             _portOpen = false;
             _tgtValid = false;
@@ -5563,7 +5754,10 @@ namespace SatControl
             // 电台连接状态仅用于按钮高亮；云台/视频状态不在本卡显示
             bool rigOn = _radio != null && _radio.Connected;
             // 单行显示：回传角度并入 SGP4 同行，不再预留第二行空行
-            lblStatus.Text = _lastOrbitStatus + (string.IsNullOrEmpty(fb) ? "" : "  " + fb);
+            var tail = "";
+            if (!string.IsNullOrEmpty(_newerVersion)) tail += "　新版 " + _newerVersion;
+            lblStatus.Text = _lastOrbitStatus + (string.IsNullOrEmpty(fb) ? "" : "  " + fb) + tail;
+            UpdateTleAgeLabel();
             if (btnBind != null) SetActive(btnBind, rigOn);
         }
 
@@ -5714,7 +5908,18 @@ namespace SatControl
                     case "RCL": _radio.QmbRecall(); break;             // QMB 调取（QR）
                     case "TXW": _txwOn = !_txwOn; _radio.SetTxw(_txwOn); break;
                     case "CS": _cwSpotOn = !_cwSpotOn; _radio.SetCwSpot(_cwSpotOn); break;
-                    case "HOME": break;                                   // 回主界面 VFO-A，CAT 无对等指令，占位
+                    case "HOME":
+                        // CAT 没有面板 HOME 键的对等指令，这里做成实用语义：
+                        // 把 VFO-A 拨回当前卫星/中继下行频率并关掉 SPLIT（即「回到本次接收频率」）
+                        var homeHz = SstvTxBaseHz();
+                        if (homeHz <= 0) { lblStatus.Text = "HOME：先选一颗卫星或中继"; break; }
+                        _radio.SetSplit(false);
+                        _lastSplitOn = false;
+                        _radio.SetFrequency(homeHz);
+                        lblStatus.Text = string.Format("HOME：VFO-A 已回到 {0:0.000000} MHz，SPLIT 关", homeHz / 1e6);
+                        RefreshScreenModes(true);
+                        _pnlRigScreen?.Invalidate();
+                        break;
                     case "SQL": break;                                    // 静噪档位循环，待 CAT 写入
                     case "CHDIAL": break;                                 // 调谐步进循环，待 CAT 写入
                     case "SWEEP":
@@ -5932,13 +6137,14 @@ namespace SatControl
             _skyTrack.Clear();
             _sky3D?.SetHistory(null);
 
-            var first = passes[0];
+            // 每次模拟按用户选中的那次过境（未选则用最近一次）
+            PassEntry first = (_selPassIdx >= 0 && _selPassIdx < passes.Count) ? passes[_selPassIdx] : passes[0];
             _simUtc = first.RiseUtc.AddSeconds(-10);
             _simSetUtc = first.SetUtc;
             _sim = true;
             btnSim.Text = "停止模拟";
             timer1.Start();
-            lblSstvStatus.Text = "模拟过境中：方位/仰角与多普勒频率随轨道推进…";
+            lblSstvStatus.Text = (_selPassIdx >= 0 ? "模拟第 " + (_selPassIdx + 1) + " 次过境" : "模拟过境中") + "：方位/仰角与多普勒频率随轨道推进…";
         }
 
         private void StopSim()
@@ -5953,11 +6159,37 @@ namespace SatControl
         private void UpdateStatus()
         {
             if (lblStatus == null) return;
-            lblStatus.Text = _tracker == null ? "初始化中" : string.Format("TLE 数量：{0}", _tracker.TleCount);
+            if (_tracker == null) { lblStatus.Text = "初始化中"; return; }
+
+            var text = string.Format("TLE 数量：{0}", _tracker.TleCount);
+            int age = _tracker.OldestTleDays;
+            if (age >= 0)
+            {
+                text += string.Format("　最老星历 {0} 天", age);
+                if (age > 7) text += "（建议点「更新星历」拉新根数）";
+            }
+            if (!string.IsNullOrEmpty(_newerVersion)) text += "　GitHub 已有新版本 " + _newerVersion;
+            lblStatus.Text = text;
         }
+
+        /// <summary>GitHub 上比本机新的版本号（空表示已是最新或没查到）。</summary>
+        private string _newerVersion = "";
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            // 发射中直接退出会把电台留在发射态：先问一句，取消就留在程序里继续收尾
+            if (_sstvTxActive || (_radio != null && _radio.PttOn))
+            {
+                if (!ShowDarkConfirm("正在发射",
+                        "当前正在 SSTV 发射（电台处于发射状态）。退出会立刻停止发射并松开 PTT。要继续退出吗？",
+                        "退出", true))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                _txCancel = true;
+                try { _radio?.SetPtt(false); } catch { }
+            }
             // 关闭不被拦截：二级弹窗与业务逻辑都不应阻止主窗退出
             e.Cancel = false;
             base.OnFormClosing(e);

@@ -31,6 +31,7 @@ namespace SatControl.Video.Auto
         private DateTime _lastAuUtc = DateTime.MinValue;
         private DateTime _lostUtc = DateTime.MinValue;   // 本次中断起始时刻（用于恢复后报告中断时长）
         private long _framesSinceConnect;
+        private int _backoffSec = 1;      // 重连退避：1→2→4→8→15 秒，出图后复位
 
         /// <summary>状态一行提示（界面 lblVideoNote 用）。</summary>
         public Action<string> Status = delegate { };
@@ -167,9 +168,12 @@ namespace SatControl.Video.Auto
                 {
                     Reconnects++;
                     double lost = (DateTime.UtcNow - _lostUtc).TotalSeconds;
-                    Report(string.Format("RTSP 中断，正在重连…（已 {0:0.0} 秒）", lost));
-                    Note(string.Format("RTSP 中断，第 {0} 次重连（已中断 {1:0.0}s）", Reconnects, lost));
-                    Thread.Sleep(800);
+                    // 退避重连：相机断电时不刷屏、不空转，间隔 1→2→4→8→15 秒封顶
+                    if (_framesSinceConnect > 0) _backoffSec = 1;
+                    Report(string.Format("RTSP 中断，{0} 秒后重连（已中断 {1:0.0} 秒）", _backoffSec, lost));
+                    Note(string.Format("RTSP 中断，第 {0} 次重连（已中断 {1:0.0}s，退避 {2}s）", Reconnects, lost, _backoffSec));
+                    Thread.Sleep(_backoffSec * 1000);
+                    _backoffSec = Math.Min(15, _backoffSec * 2);
                 }
             }
         }

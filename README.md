@@ -190,6 +190,14 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 ## 更新记录
 
+### V0.0.9（2026-12-30）
+- **安全**：`RadioCat` 新增 `_pttOn`/`PttOn`，断开串口前先补发松键（CI-V `1C 00 00` / Yaesu `TX0`），断线不会把电台留在发射态；发射中点关闭会弹深色确认框「退出会立刻停止发射并松开 PTT」，未发射时关闭立即退出。
+- **可靠性**：新增单实例锁（`Local\SatControl_BH8QYZ_SingleInstance`，重复启动只把已有窗口提到前台）；`SaveConfig`/`SaveVideoConfig`/`SaveSstvConfig`/`CloseSerial`/QSO 保存与读取等关键路径的 `catch` 全部补日志；RTSP 重连改为 1→2→4→8→15 秒指数退避（出帧即复位）；`sstv\incoming` 启动保洁（PNG>500 张时只删 30 天前最旧至 400 张，`tx-debug.log`>2 MB 删除）。
+- **功能**：ADIF 导出补 `<BAND>`（自动判 70cm/2m/23cm/13cm/6cm/3cm/6m/10m/40m）、卫星通联自动写 `<PROP_MODE:3>SAT`、新增 `<MY_GRIDSQUARE>`（6 位 Maidenhead）；过境预报单击选中/双击把云台指向该次过境峰值角，模拟过境也优先用选中项；过境卡标题栏显示「星历 N 天」，超 7 天转橙色提示更新；电台面板 HOME 键改为「VFO-A 回下行频率并关 SPLIT」。
+- **打磨**：`QsstvListModes`→`SstvModeList`；电台设置五个控件补 `AccessibleName`；摄像头密码改用 Windows DPAPI 加密落盘（`enc:` 前缀，旧明文兼容并自动迁移）；更新检查改拉 `/releases?per_page=10` 取最大 tag，不再漏掉 pre-release。
+- **实测**：RTSP 退避序列 1/2/4/8/15 秒成立；保洁把 551 张压到 400 张并删 3 MB 日志；DPAPI 存取往返一致；`BandOf(437.800)=70cm`、`ToGrid(27.54,106.83)=OL37jm`；单实例第二次启动退出码 0；未发射时关闭无弹窗直接退出。
+- 版本号：窗口标题「测试版 V0.0.9」，程序集/文件版本 `0.0.9.0`。
+
 ### V0.0.8（2026-12-30）
 - **轨道解算改为工程内自研 SGP4**：新增 `Orbit/SelfSgp4.cs`（TLE 解析 + SGP4 传播 + GMST + 站心方位/仰角/距离/径向速度），零第三方依赖；`Sgp4Tracker` 对外接口（`Track` / `PredictPasses` / `PredictPassTrack` / `TrackResult` / `PassEntry`）一字未改，界面与云台逻辑零改动。
 - **移除 Zeptomoby.OrbitTools 2.1.0**（此前唯一带「仅限非商业使用」限制的依赖）：csproj 删两个包引用，发布包不再含该库；`THIRD_PARTY_NOTICES.md` 改为「已移除依赖（历史说明）」，如实记录 OrbitTools / QSSTV / ffmpeg 的退出时间与替代实现。剩余依赖只有 OpenTK / NAudio / System.IO.Ports（全 MIT）。

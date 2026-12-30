@@ -34,6 +34,10 @@ namespace SatControl.Control
         private double _civAHz = double.NaN;
         private double _civBHz = double.NaN;
 
+        // 最近一次 PTT 状态：置 true 后若串口异常/软件退出没来得及松键，
+        // 电台会一直挂在发射上，所以 Disconnect/Dispose 必须先补一次 TX0。
+        private volatile bool _pttOn;
+
         /// <summary>最近一次错误信息。</summary>
         public string LastError { get; private set; } = "";
 
@@ -44,6 +48,9 @@ namespace SatControl.Control
 
         public string Port { get; private set; } = "";
         public int Baud { get; private set; }
+
+        /// <summary>软件侧记着的 PTT 状态（true 表示已键控未松键）。</summary>
+        public bool PttOn => _pttOn;
 
         /// <summary>当前协议。</summary>
         public RadioProtocol Protocol { get { return _proto; } }
@@ -410,7 +417,7 @@ namespace SatControl.Control
                         for (int i = 0; i < 4; i++)
                         {
                             var r = CivProbeRaw(body, 600);
-                            if (CivIsOk(r) == true) return true;
+                            if (CivIsOk(r) == true) { _pttOn = on; return true; }
                             System.Threading.Thread.Sleep(120);
                         }
                         return false;
@@ -423,7 +430,10 @@ namespace SatControl.Control
                         Send("TX;");
                         var resp = ReadReply();
                         if (resp != null && resp.StartsWith("TX") && resp.Length >= 3 && (resp[2] == '1') == on)
+                        {
+                            _pttOn = on;
                             return true;
+                        }
                     }
                     return false;
                 }
@@ -1575,9 +1585,12 @@ namespace SatControl.Control
 
         private void DisconnectInternal()
         {
+            // 断链前先补一次松键：SSTV 发射中关软件/串口异常时，不能让电台停在发射状态
+            try { if (_pttOn) { SetPtt(false); SatControl.Log.Warn("[cat] 断开前补发松键 TX0/1C 00 00"); } } catch { }
             try { _sp?.Close(); } catch { }
             _sp?.Dispose();
             _sp = null;
+            _pttOn = false;
         }
 
         public void Dispose() => DisconnectInternal();

@@ -50,7 +50,11 @@ namespace SatControl
             if (!File.Exists(path)) return list;
             string[] lines;
             try { lines = File.ReadAllLines(path, Encoding.UTF8); }
-            catch { return list; }
+            catch (Exception ex)
+            {
+                try { SatControl.Log.Warn("[qso] 读取日志失败：" + ex.Message); } catch { }
+                return list;
+            }
 
             for (int i = 1; i < lines.Length; i++) // 跳过表头
             {
@@ -120,8 +124,12 @@ namespace SatControl
                 && string.IsNullOrWhiteSpace(r.Remark);
         }
 
-        /// <summary>导出 ADIF（业余标准，可传 LoTW/eQSL/日志站）。stationCall 为本台呼号。</summary>
-        public static void ExportAdif(string path, List<QsoRecord> list, string stationCall)
+        /// <summary>
+        /// 导出 ADIF（业余标准，可传 LoTW/eQSL/日志站）。
+        /// stationCall 为本台呼号，myGrid 为本台网格（Maidenhead 6 位）。
+        /// 卫星 QSO 按 LoTW 规矩补 BAND + PROP_MODE=SAT，否则上传会被判记录不完整。
+        /// </summary>
+        public static void ExportAdif(string path, List<QsoRecord> list, string stationCall, string myGrid = "")
         {
             var sb = new StringBuilder();
             sb.AppendLine("ADIF 3.0.0");
@@ -129,12 +137,15 @@ namespace SatControl
             foreach (var r in list)
             {
                 sb.Append(AdifTag("STATION_CALLSIGN", stationCall));
+                sb.Append(AdifTag("MY_GRIDSQUARE", myGrid));
                 sb.Append(AdifTag("CALL", r.Call));
                 sb.Append(AdifTag("QSO_DATE", ToAdifDate(r.Date)));
                 sb.Append(AdifTag("TIME_ON", ToAdifTime(r.Time)));
                 sb.Append(AdifTag("FREQ", r.Freq));
+                sb.Append(AdifTag("BAND", BandOf(r.Freq)));
                 sb.Append(AdifTag("MODE", r.Mode));
                 sb.Append(AdifTag("SAT_NAME", r.Satellite));
+                if (!string.IsNullOrWhiteSpace(r.Satellite)) sb.Append(AdifTag("PROP_MODE", "SAT"));
                 sb.Append(AdifTag("RST_SENT", r.RstSent));
                 sb.Append(AdifTag("RST_RCVD", r.RstRcvd));
                 sb.Append(AdifTag("NAME", r.Name));
@@ -146,6 +157,54 @@ namespace SatControl
                 sb.AppendLine("<EOR>");
             }
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        /// <summary>按频率（MHz）推 ADIF 的 BAND 名称；识别不了返回空（不写该字段）。</summary>
+        public static string BandOf(string freqMHz)
+        {
+            double mhz;
+            if (!double.TryParse((freqMHz ?? "").Trim(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out mhz) || mhz <= 0) return "";
+
+            // HF 业余波段（含 WARC）
+            if (mhz >= 1.8 && mhz <= 2.0) return "160m";
+            if (mhz >= 3.5 && mhz <= 4.0) return "80m";
+            if (mhz >= 5.3 && mhz <= 5.4) return "60m";
+            if (mhz >= 7.0 && mhz <= 7.3) return "40m";
+            if (mhz >= 10.1 && mhz <= 10.15) return "30m";
+            if (mhz >= 14.0 && mhz <= 14.35) return "20m";
+            if (mhz >= 18.068 && mhz <= 18.168) return "17m";
+            if (mhz >= 21.0 && mhz <= 21.45) return "15m";
+            if (mhz >= 24.89 && mhz <= 24.99) return "12m";
+            if (mhz >= 28.0 && mhz <= 29.7) return "10m";
+            // VHF / UHF / SHF（卫星常用）
+            if (mhz >= 50 && mhz <= 54) return "6m";
+            if (mhz >= 144 && mhz <= 148) return "2m";
+            if (mhz >= 220 && mhz <= 225) return "1.25m";
+            if (mhz >= 420 && mhz <= 450) return "70cm";
+            if (mhz >= 902 && mhz <= 928) return "33cm";
+            if (mhz >= 1240 && mhz <= 1300) return "23cm";
+            if (mhz >= 2300 && mhz <= 2450) return "13cm";
+            if (mhz >= 3300 && mhz <= 3500) return "9cm";
+            if (mhz >= 5650 && mhz <= 5925) return "6cm";
+            if (mhz >= 10000 && mhz <= 10500) return "3cm";
+            return "";
+        }
+
+        /// <summary>经纬度转 Maidenhead 6 位网格（如 27.54N/106.83E → OL39...）。</summary>
+        public static string ToGrid(double lat, double lon)
+        {
+            if (double.IsNaN(lat) || double.IsNaN(lon)) return "";
+            lon += 180.0; lat += 90.0;
+            int lonField = (int)(lon / 20.0), latField = (int)(lat / 10.0);
+            double lonRem = lon - lonField * 20.0, latRem = lat - latField * 10.0;
+            int lonSq = (int)(lonRem / 2.0), latSq = (int)(latRem / 1.0);
+            double lonSub = (lonRem - lonSq * 2.0) / (2.0 / 24.0);
+            double latSub = (latRem - latSq * 1.0) / (1.0 / 24.0);
+            char a = (char)('A' + lonField), b = (char)('A' + latField);
+            return string.Format("{0}{1}{2}{3}{4}{5}", a, b, lonSq, latSq,
+                (char)('a' + Math.Min(23, Math.Max(0, (int)lonSub))),
+                (char)('a' + Math.Min(23, Math.Max(0, (int)latSub))));
         }
 
         private static string AdifTag(string name, string value)

@@ -52,6 +52,23 @@ namespace SatControl.Orbit
 
         public int TleCount => _tles.Count;
 
+        /// <summary>最老一条 TLE 的历元距今多少天（整数，最小 0）；无 TLE 返回 -1。</summary>
+        public int OldestTleDays
+        {
+            get
+            {
+                if (_tles.Count == 0) return -1;
+                double max = 0;
+                var now = DateTime.UtcNow;
+                foreach (var t in _tles.Values)
+                {
+                    double d = (now - t.EpochUtc).TotalDays;
+                    if (d > max) max = d;
+                }
+                return max < 0 ? 0 : (int)max;
+            }
+        }
+
         public Sgp4Tracker(double latDeg, double lonDeg, double altM)
         {
             _site = new GroundSite(latDeg, lonDeg, altM);
