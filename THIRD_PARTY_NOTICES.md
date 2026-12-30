@@ -4,6 +4,8 @@
 
 > 说明：SSTV 接收（FM 解调 / VIS 识别 / 逐行解码）与 SSTV 发射（编码）自 V0.0.3 开发版起为**本项目自研实现**，不调用、也不随包分发 QSSTV-Experimental。
 >
+> 轨道解算自 V0.0.8 起为**本项目自研 SGP4 实现**（`Orbit/SelfSgp4.cs`，含 TLE 解析、传播器、站心方位/仰角/距离），不再引用 Zeptomoby.OrbitTools（此前该库为“仅限非商业使用”授权）。
+>
 > 视频监控的解码链路自 V0.0.5 起同样为**本项目自研实现**（自研 RTSP 客户端 + 自研 MPEG-TS 封装 + 调用 Windows 自带 Media Foundation 的 H.264 解码器），**不再随包分发 ffmpeg，也不再以子进程方式调用任何外部解码程序**。因此本声明中已不含 ffmpeg / x264 / x265 相关内容，也不再涉及随包分发 LGPL/GPL 二进制的义务。
 
 ## 一、NuGet 依赖
@@ -13,13 +15,17 @@
 | OpenTK.GLControl | 4.0.2 | MIT | OpenTK | 3D 天图 OpenGL 控件 |
 | System.IO.Ports | 8.0.0 | MIT | .NET Foundation | 串口通信（电台 / 云台） |
 | NAudio | 2.2.1 | MIT | Copyright 2020 Mark Heath | 声卡采集与电平处理 |
-| Zeptomoby.OrbitTools.Core | 2.1.0 | **非商业使用授权**（见下） | Copyright © 2003-2011 Michael F. Henry | SGP4/SDP4 轨道解算 |
-| Zeptomoby.OrbitTools.Orbit | 2.1.0 | **非商业使用授权**（见下） | Copyright © 2003-2011 Michael F. Henry | 轨道预报模型 |
 
-### OrbitTools 许可说明（重点）
-OrbitTools 并非标准开源许可证：版权人保留所有权利（All rights reserved），**仅授权非商业用途**（non-commercial purposes only）。
-- 个人业余无线电、研究、非商业演示使用：符合其授权范围。
-- 若将本软件或其轨道解算能力用于收费、商业产品、集成进商业系统等任何商业场景，须先联系作者取得商用授权：http://www.zeptomoby.com/satellites/
+> 上表即全部第三方依赖，均为 MIT，无任何非商业限制条款。
+
+### 已移除的依赖（历史说明）
+| 组件 | 曾用版本 | 许可证 | 移除版本 | 替代实现 |
+| --- | --- | --- | --- | --- |
+| Zeptomoby.OrbitTools.Core / .Orbit | 2.1.0 | 非商业使用授权 | V0.0.8 | 自研 SGP4（`Orbit/SelfSgp4.cs`，MIT） |
+| QSSTV-Experimental | — | GPL v3 | V0.0.3 | 自研 SSTV 解调/解码/编码（`Sstv/Engine/`，MIT） |
+| ffmpeg / ffprobe | — | LGPL/GPL 混合 | V0.0.5 | 自研 RTSP + MPEG-TS + 系统 Media Foundation 解码 |
+
+OrbitTools 的许可证为版权人保留所有权利、仅授权非商业用途；本项目自 V0.0.8 起已完全不再引用其任何代码或二进制，源码与发布包内均不含该库，因此不再受其条款约束。
 
 ## 二、随包外部组件
 
@@ -36,8 +42,8 @@ OrbitTools 并非标准开源许可证：版权人保留所有权利（All right
 - SSTV 资源：`sstv_testcard.jpg` 为本项目自行生成的彩条测试卡，无第三方版权。
 
 ## 四、许可兼容性说明
-- 本项目主代码采用 MIT，宽松、可再分发；但上述第三方组件各自的许可证优先于本声明，尤其 **OrbitTools 的非商业限制** 需单独遵守。
-- 移除 ffmpeg 后，本包不再包含任何 LGPL/GPL 二进制，分发时的许可证义务面显著收窄（仅剩 NuGet 依赖与 OrbitTools 的授权范围问题）。
+- 本项目主代码采用 MIT，宽松、可再分发；剩余第三方组件（OpenTK / NAudio / System.IO.Ports）同为 MIT，条款兼容。自 V0.0.8 移除 OrbitTools 后，本项目已不存在任何非商业限制依赖。
+- 移除 ffmpeg 与 OrbitTools 后，本包不再包含任何 LGPL/GPL 二进制，也不含非商业限制组件，分发时的许可证义务仅剩三项 MIT 依赖的署名要求。
 - 本声明不构成法律意见；商用或对外大规模分发前，建议逐项对照各许可证原文并咨询专业人士。
 
 ## 五、自研视频链路的来源说明
@@ -47,3 +53,4 @@ OrbitTools 并非标准开源许可证：版权人保留所有权利（All right
 - 自研部分：`Video/Auto/RtspClient.cs`（RTSP 协议状态机、Basic/Digest 鉴权、RTP over TCP 拆包、FU-A/STAP-A 重组）、`Video/Auto/TsMuxer.cs`（PAT/PMT/PES/CRC32 封装）、`Video/Auto/TsSegmentDecoder.cs`（按关键帧切段、调用 MF 解码、NV12 转 RGB）、`Video/Auto/RtspVideoEngine.cs`（重连与主备通道切换），均为本项目作者自行编写。
 - 外部调用：Windows Media Foundation 的 `MFCreateSourceReaderFromURL` 与系统 H.264 解码器，通过公开 COM 接口调用；接口定义（GUID、虚表槽位）依据微软公开文档，不包含任何第三方源代码。
 - 历史说明：V0.0.4 及更早版本通过外部 `ffmpeg.exe` 子进程取流，该组件已在 V0.0.5 完整移除（源码、配置项、文档声明一并清理）。
+

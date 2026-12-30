@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Zeptomoby.OrbitTools;
 
 namespace SatControl.Orbit
 {
@@ -44,26 +43,30 @@ namespace SatControl.Orbit
     /// </summary>
     public class Sgp4Tracker
     {
-        private Site _site;
-        private readonly Dictionary<string, Tle> _tles =
-            new Dictionary<string, Tle>(StringComparer.OrdinalIgnoreCase);
+        private GroundSite _site;
+        private readonly Dictionary<string, SgpTle> _tles =
+            new Dictionary<string, SgpTle>(StringComparer.OrdinalIgnoreCase);
+        // 传播器初始化较贵，按卫星缓存复用（TLE 重新加载时整体失效）
+        private readonly Dictionary<string, Sgp4> _props =
+            new Dictionary<string, Sgp4>(StringComparer.OrdinalIgnoreCase);
 
         public int TleCount => _tles.Count;
 
         public Sgp4Tracker(double latDeg, double lonDeg, double altM)
         {
-            _site = new Site(latDeg, lonDeg, altM / 1000.0, "QTH");
+            _site = new GroundSite(latDeg, lonDeg, altM);
         }
 
         /// <summary>观测站坐标变更后重建观测点（经纬度度、海拔米）。</summary>
         public void UpdateSite(double latDeg, double lonDeg, double altM)
         {
-            _site = new Site(latDeg, lonDeg, altM / 1000.0, "QTH");
+            _site = new GroundSite(latDeg, lonDeg, altM);
         }
 
         public void LoadTleFile(string path)
         {
             _tles.Clear();
+            _props.Clear();
             if (!File.Exists(path)) return;
 
             string name = null, line1 = null;
@@ -82,7 +85,7 @@ namespace SatControl.Orbit
                     {
                         if (name != null && line1 != null)
                         {
-                            try { _tles[name] = new Tle(name, line1, t); } catch { /* 跳过坏行 */ }
+                            try { _tles[name] = SgpTle.Parse(name, line1, t); } catch { /* 跳过坏行 */ }
                         }
                         line1 = null;
                     }
@@ -97,11 +100,22 @@ namespace SatControl.Orbit
 
         public bool HasTle(string satName) => satName != null && _tles.ContainsKey(satName);
 
-        private TopoTime Eval(Tle tle, DateTime utc)
+        /// <summary>单点站心解算（自研 SGP4 传播 + 自研站心换算）。</summary>
+        private void Eval(SgpTle tle, DateTime utc,
+            out double azDeg, out double elDeg, out double rangeKm, out double rangeRateMps)
         {
-            var sat = new Satellite(tle, tle.Name);
-            var eci = sat.PositionEci(utc);
-            return _site.GetLookAngle(eci);
+            if (!_props.TryGetValue(tle.Name, out var prop))
+            {
+                prop = new Sgp4(tle);
+                _props[tle.Name] = prop;
+            }
+            if (!prop.InitOk) throw new InvalidOperationException("SGP4 初始化失败：" + prop.InitError);
+
+            double tsince = (utc - tle.EpochUtc).TotalMinutes;
+            Vec3 pos, vel;
+            prop.Propagate(tsince, out pos, out vel);
+            _site.LookAngles(pos, vel, Sgp4.JulianDate(utc),
+                out azDeg, out elDeg, out rangeKm, out rangeRateMps);
         }
 
         public TrackResult Track(string satName, DateTime utc)
@@ -111,11 +125,12 @@ namespace SatControl.Orbit
 
             try
             {
-                var topo = Eval(tle, utc);
-                res.Azimuth = topo.AzimuthDeg;
-                res.Elevation = topo.ElevationDeg;
-                res.RangeKm = topo.Range;
-                res.RangeRateMps = topo.RangeRate * 1000.0; // km/s -> m/s
+                double az, el, range, rr;
+                Eval(tle, utc, out az, out el, out range, out rr);
+                res.Azimuth = az;
+                res.Elevation = el;
+                res.RangeKm = range;
+                res.RangeRateMps = rr;     // 自研换算直接给出 m/s
                 res.Valid = true;
             }
             catch
@@ -143,9 +158,8 @@ namespace SatControl.Orbit
                 double el = double.NaN, az = double.NaN;
                 try
                 {
-                    var topo = Eval(tle, t);
-                    el = topo.ElevationDeg;
-                    az = topo.AzimuthDeg;
+                    double range, rangeRate;
+                    Eval(tle, t, out az, out el, out range, out rangeRate);
                 }
                 catch { /* 单点解算失败，跳过该时刻 */ }
 
@@ -211,9 +225,8 @@ namespace SatControl.Orbit
                 double el = double.NaN, az = double.NaN;
                 try
                 {
-                    var topo = Eval(tle, t);
-                    el = topo.ElevationDeg;
-                    az = topo.AzimuthDeg;
+                    double range, rangeRate;
+                    Eval(tle, t, out az, out el, out range, out rangeRate);
                 }
                 catch { /* 单点解算失败，跳过 */ }
 

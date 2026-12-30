@@ -2,11 +2,11 @@
 
 BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面端，面向个人卫星通联：轨道解算、3D 天图、电台 CAT 直控、云台随动、SSTV 接收、视频监控与通联日志。
 
-> **许可与合规提示**：本项目自有代码为 MIT；捆绑了仅可非商业使用的 OrbitTools（NuGet 依赖）。视频监控与 SSTV 均为自研实现，**不再附带 ffmpeg 等外部可执行程序**，因此本包不含任何 LGPL/GPL 二进制。整体仍因 OrbitTools 的非商业限制而不满足 OSI 开源定义，不可自由商用。详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+> **许可与合规提示**：本项目自有代码为 MIT，**轨道解算（SGP4）、SSTV 收发、视频取流解码均为工程内自研实现**，发布包不附带任何外部可执行程序、不含任何 LGPL/GPL 二进制，也不含任何非商业限制的第三方库。剩余第三方依赖（OpenTK / NAudio / System.IO.Ports）均为 MIT。详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ## 功能一览
 
-- **轨道解算**：内置 SGP4 两行根数预报，过顶时间、方位/仰角、距离与多普勒频移
+- **轨道解算**：自研 SGP4 两行根数预报（不依赖 OrbitTools），过顶时间、方位/仰角、距离与多普勒频移
 - **3D 天图**：OpenTK 实时星空可视化，卫星轨迹与地面站方向
 - **电台 CAT**：串口直控（不依赖 OmniRig），支持 Icom CI-V 与 Yaesu ASCII 两类协议；Split 上下行频率、模式、滤波、CTCSS 发射亚音、S 表读数
 - **云台随动**：PELCO-D 协议 RS485 云台开环跟踪，档位转速标定、前馈提前量、结束自动归位
@@ -30,9 +30,9 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 | --- | --- | --- |
 | OpenTK.GLControl | 4.0.2 | 3D 天图 OpenGL 控件 |
 | System.IO.Ports | 8.0.0 | 串口通信（电台 / 云台） |
-| Zeptomoby.OrbitTools.Core | 2.1.0 | SGP4 轨道解算核心 |
-| Zeptomoby.OrbitTools.Orbit | 2.1.0 | 轨道预报模型 |
 | NAudio | 2.2.1 | 声卡采集与电平处理 |
+
+> 轨道解算自 V0.0.8 起为工程内自研 SGP4（`Orbit/SelfSgp4.cs`），不再引用 Zeptomoby.OrbitTools。
 
 ## 硬件支持
 
@@ -130,7 +130,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 早期版本通过外部 **QSSTV-Experimental**（GPL v3）子进程解码。V0.0.3 之后的这一版把解码换成**工程内自研实现**（`Sstv/Engine/`，与本项目同授权 MIT），因此：
 
 - 发布包**不再捆绑** `qsstv/` 目录与 `qsstv-experimental.exe`，也不再需要为分发它履行 GPL v3 的相应义务；解码出图与诊断日志改存 `sstv/incoming/`（原 `qsstv/incoming/` 已改名迁移）。
-- 自研部分用到的方法与参数（FM 解调、VIS 识别、行同步拟合、逐行重锚、坏行修补、Robot 36 隔行色差判定）均在源码内可查，不依赖任何第三方 DSP 库；第三方依赖只剩 NAudio（电平采集）、System.IO.Ports（串口）、OrbitTools（轨道）与 OpenTK（3D）。
+- 自研部分用到的方法与参数（FM 解调、VIS 识别、行同步拟合、逐行重锚、坏行修补、Robot 36 隔行色差判定）均在源码内可查，不依赖任何第三方 DSP 库；第三方依赖只剩 NAudio（电平采集）、System.IO.Ports（串口）与 OpenTK（3D）；轨道解算自 V0.0.8 起同样为工程内自研 SGP4。
 - 本软件不调用任何外部解码程序，也不再读取 `qsstv/` 目录。
 
 > 摄像头账号密码、观测站经纬度、设备串口号等敏感信息只写在本地 `peizhi.ini`，已被 `.gitignore` 排除，不会提交到公开仓库。
@@ -140,7 +140,7 @@ BH8QYZ 业余卫星追踪软件（SatControl），C# / WinForms / .NET 8 桌面�
 | 目录 / 文件 | 说明 |
 | --- | --- |
 | `Control/` | PELCO-D 帧构造与解析、电台 CAT 协议、通联日志 |
-| `Orbit/` | SGP4 解算、3D 天图、Orbitron 数据读取 |
+| `Orbit/` | 自研 SGP4 解算（`SelfSgp4.cs`）、3D 天图、Orbitron 数据读取 |
 | `Video/` | RTSP 视频取流；`Video/Auto/` 为自研取流解码链路（RTSP 客户端 / TS 封装 / 段解码 / 引擎） |
 | `Sstv/` | 内建 SSTV 接收宿主（采集/解调/解码接线）与电平表；`Sstv/Engine/` 为解码与编码引擎源码 |
 | `app/` | 程序图标、SSTV 测试卡 |
@@ -184,11 +184,19 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 - 主代码：**MIT License**，见 [`LICENSE`](LICENSE)；版权 © 2026 BH8QYZ。
 - 第三方组件许可清单、版权归属与合规提示：见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-- 重点注意：轨道解算库 **OrbitTools 仅限非商业使用**（商用需联系作者授权）；SSTV 解码与视频取流解码均为**工程内自研实现**（MIT），不依赖 QSSTV / ffmpeg；本包不含任何 LGPL/GPL 二进制。
+- 重点说明：轨道解算（SGP4）、SSTV 收发、视频取流解码均为**工程内自研实现**（MIT），不依赖 OrbitTools / QSSTV / ffmpeg；剩余第三方依赖只有 OpenTK、NAudio、System.IO.Ports（均 MIT）。本包不含任何 LGPL/GPL 二进制，也不含任何非商业限制组件。
 
 本项目为个人业余无线电自用工具，硬件驱动、标定参数与默认值按本机设备整理，移植到其他电台/云台时需重新标定。软件按"现状"提供，不保证适用于所有设备；各第三方组件许可证优先于本项目，商用或对外大规模分发前请对照其原文并咨询专业人士。
 
 ## 更新记录
+
+### V0.0.8（2026-12-30）
+- **轨道解算改为工程内自研 SGP4**：新增 `Orbit/SelfSgp4.cs`（TLE 解析 + SGP4 传播 + GMST + 站心方位/仰角/距离/径向速度），零第三方依赖；`Sgp4Tracker` 对外接口（`Track` / `PredictPasses` / `PredictPassTrack` / `TrackResult` / `PassEntry`）一字未改，界面与云台逻辑零改动。
+- **移除 Zeptomoby.OrbitTools 2.1.0**（此前唯一带「仅限非商业使用」限制的依赖）：csproj 删两个包引用，发布包不再含该库；`THIRD_PARTY_NOTICES.md` 改为「已移除依赖（历史说明）」，如实记录 OrbitTools / QSSTV / ffmpeg 的退出时间与替代实现。剩余依赖只有 OpenTK / NAudio / System.IO.Ports（全 MIT）。
+- **精度实测**：58 颗 TLE、±24 小时、16762 点对照旧库，近地最大位置差 0.121 km、方位 0.012°、仰角 0.006°、径向速度 0.82 m/s；ISS 24 小时内 6 次过境的升降时刻/最大仰角/时长与旧库秒级一致。深空 QO-100 折算指向差 0.03°。
+- **修正径向速度漏项**：速度换地固系补上 `−ω×r` 地球自转项，径向速度（多普勒的输入）不再整体偏约 412 m/s。
+- **性能**：传播器按卫星缓存，单次 `Track()` 0.56 µs（原实现每次新建对象）。
+- 版本号：窗口标题「测试版 V0.0.8」，程序集/文件版本 `0.0.8.0`。
 
 ### V0.0.7（2026-12-30）
 - **断流有提示了**：画面 3 秒没有新帧时，视频卡内浮出深色遮罩「画面中断，正在重连…已 N.N 秒」，首帧回来后自动消失；状态行同时显示「RTSP 中断，正在重连…（已 N.N 秒）」，恢复时提示「视频已恢复（中断 x.x 秒）」。遮罩只覆盖画面区域，卡片尺寸、按钮、画面比例全部不变。
@@ -250,5 +258,6 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 ### V0.0.1（2026-12-24）
 - 首个公开测试版：轨道解算、3D 天图、电台 CAT 直控、云台 PELCO-D 随动、SSTV 接收、视频监控、通联日志（CSV / ADIF 导出）。
+
 
 

@@ -71,12 +71,24 @@ Write-Step "脱敏：清空视频地址/用户/密码，配置改为 peizhi.exam
 
 $ini = Join-Path $stage 'peizhi.ini'
 $ex = Join-Path $stage 'peizhi.example.ini'
-if (Test-Path $ex) { Copy-Item -LiteralPath $ex -Destination $ini -Force }
-elseif (Test-Path $ini) {
+$exRepo = Join-Path $root 'peizhi.example.ini'
+if (Test-Path $exRepo) {
+    # 用仓库里的干净模板（坐标/端口/型号均为占位）覆盖，避免只有“清账号密码”时把本机坐标、串口、型号带进公开包
+    Copy-Item -LiteralPath $exRepo -Destination $ini -Force
+}
+elseif (Test-Path $ex) { Copy-Item -LiteralPath $ex -Destination $ini -Force }
+# 最后统一清扫一遍：账号、密码、地址、坐标、电台型号与端口一律置空/占位
+if (Test-Path $ini) {
     (Get-Content -LiteralPath $ini -Raw -Encoding UTF8) `
         -replace '(?m)^地址=.*$', '地址=:554/live/ch00_0' `
         -replace '(?m)^用户=.*$', '用户=' `
-        -replace '(?m)^密码=.*$', '密码=' |
+        -replace '(?m)^密码=.*$', '密码=' `
+        -replace '(?m)^纬度=.*$', '纬度=0' `
+        -replace '(?m)^经度=.*$', '经度=0' `
+        -replace '(?m)^型号=.*$', '型号=' `
+        -replace '(?m)^端口=.*$', '端口=' `
+        -replace '(?m)^协议=.*$', '协议=' `
+        -replace '(?m)^Rig编号=.*$', 'Rig编号=' |
         Set-Content -LiteralPath $ini -Encoding UTF8
 }
 # 运行期产物一律不进 zip：解码图、抓拍、日志、临时段
