@@ -20,7 +20,7 @@ namespace SatControl
     public partial class Form1 : Form
     {
         // 测试版序号：每出一次 dev 测试版递增，成品发布前清除
-        private const string AppVersion = "V0.0.9";
+        private const string AppVersion = "V0.1.0";
         private SerialPort _serial;
         private RadioCat _radio;    // 内置电台 CAT 直控（串口直连，替代外置 OmniRig）
         private RoundedGroupBox grpReserved; // 第三行通联日志卡（与上卡等宽）
@@ -4249,6 +4249,11 @@ namespace SatControl
         }
 
         // ---------- 星历（TLE）在线更新 ----------
+        private const string CelestrakAmateurUrl = "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle";
+        private const string CelestrakCatnrUrlFmt = "https://celestrak.org/NORAD/elements/gp.php?CATNR={0}&FORMAT=tle";
+        // 备用/补录源：覆盖 Celestrak 暂未编目的业余卫星（如静安梦想星 JAMX01）
+        private const string AutoTleUrl = "https://raw.githubusercontent.com/BI4PYM/AutoTLE/refs/heads/master/AutoTLE.txt";
+
         private async Task UpdateTleAsync()
         {
             if (btnTle.Enabled == false) return;
@@ -4256,33 +4261,79 @@ namespace SatControl
             lblStatus.Text = "正在从 Celestrak 拉取星历…";
             try
             {
-                string text = null;
-                var urls = new[]
+                using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) })
                 {
-                    "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle",
-                    "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle"
-                };
-                Exception lastErr = null;
-                for (int attempt = 0; attempt < urls.Length; attempt++)
-                {
-                    try
+                    http.DefaultRequestHeaders.UserAgent.ParseAdd("SatControl/0.0 (amateur radio tracker)");
+
+                    // 1) 主源：Celestrak amateur 组
+                    string text = null;
+                    Exception lastErr = null;
+                    for (int attempt = 0; attempt < 2 && text == null; attempt++)
                     {
-                        using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) })
+                        try
                         {
-                            http.DefaultRequestHeaders.UserAgent.ParseAdd("SatControl/0.0 (amateur radio tracker)");
-                            text = await http.GetStringAsync(urls[attempt]);
-                            if (!string.IsNullOrWhiteSpace(text) && text.Contains("1 ")) break;
+                            var got = await http.GetStringAsync(CelestrakAmateurUrl);
+                            if (LooksLikeTle(got)) text = got;
+                            else lastErr = new Exception("Celestrak 返回内容不是有效 TLE（可能被限流，请稍后重试）");
+                        }
+                        catch (Exception ex) { lastErr = ex; }
+                        if (text == null) await Task.Delay(1200);
+                    }
+                    if (text == null) throw lastErr ?? new Exception("无法从 Celestrak 获取星历");
+
+                    int matched = MergeTle(text, out var missing);
+                    if (matched == 0) throw new Exception("在线星历与本地卫星表无交集，已放弃写入");
+
+                    // 2) Celestrak amateur 组未收录的本地条目：按 NORAD 编号逐星补拉
+                    //    补录源（AutoTLE）用的是 70000 段占位编号，真实星历查不到，直接排除
+                    var realMissing = missing.Where(id => !IsPlaceholderNoradId(id)).ToList();
+                    int fixedCount = 0;
+                    var failedIds = new List<string>();
+                    if (realMissing.Count > 0)
+                    {
+                        lblStatus.Text = "正在逐星补拉 " + realMissing.Count + " 颗星历…";
+                        foreach (var id in realMissing)
+                        {
+                            try
+                            {
+                                var one = await http.GetStringAsync(string.Format(CelestrakCatnrUrlFmt, id));
+                                if (LooksLikeTle(one) && MergeTle(one, out _) > 0) fixedCount++;
+                                else failedIds.Add(id);
+                            }
+                            catch { failedIds.Add(id); }
+                            await Task.Delay(350);   // 控制请求节奏，避免触发 Celestrak 限流
                         }
                     }
-                    catch (Exception ex) { lastErr = ex; }
+
+                    // 3) 补录源：本地卫星表里有、但上面两个来源都没有的星（如 JAMX01 静安梦想星）
+                    int added = 0;
+                    try
+                    {
+                        var auto = await http.GetStringAsync(AutoTleUrl);
+                        if (LooksLikeTle(auto)) added = MergeNewFrom(auto);
+                    }
+                    catch { /* 补录源不可用不影响主更新 */ }
+
+                    var tlePath = Path.Combine(Application.StartupPath, "tle.txt");
+                    _tracker?.LoadTleFile(tlePath);
+                    PredictPasses();
+                    UpdateStatus();
+
+                    var msg = "星历更新完成：TLE " + _tracker.TleCount + " 条";
+                    if (realMissing.Count > 0) msg += "（主源匹配 " + matched + "，逐星补拉 " + fixedCount + "/" + realMissing.Count;
+                    if (added > 0) msg += (realMissing.Count > 0 ? "，" : "（") + "补录 " + added;
+                    if (realMissing.Count > 0 || added > 0) msg += "）";
+                    if (failedIds.Count > 0) msg += "，无数据 " + failedIds.Count + " 条";
+                    lblStatus.Text = msg;
+
+                    if (failedIds.Count > 0)
+                    {
+                        var list = string.Join("、", failedIds.Take(20));
+                        ShowDarkMessage("更新星历",
+                            "以下卫星在 Celestrak 无星历数据（已保留原根数）：\r\n" + list +
+                            (failedIds.Count > 20 ? "\r\n…共 " + failedIds.Count + " 颗" : ""));
+                    }
                 }
-                if (text == null) throw lastErr ?? new Exception("无法从 Celestrak 获取星历");
-                MergeTle(text);
-                var tlePath = Path.Combine(Application.StartupPath, "tle.txt");
-                _tracker?.LoadTleFile(tlePath);
-                PredictPasses();
-                UpdateStatus();
-                lblStatus.Text = "星历更新完成，TLE 数量：" + _tracker.TleCount;
             }
             catch (Exception ex)
             {
@@ -4295,26 +4346,66 @@ namespace SatControl
             }
         }
 
-        /// <summary>按 NORAD 编号把在线 TLE 合并进本地 tle.txt，保留本地显示名与未匹配条目。</summary>
-        private void MergeTle(string downloaded)
+        /// <summary>补录源的占位编号（70000 段，非真实 NORAD 编号），不能用 CATNR 去查。</summary>
+        private static bool IsPlaceholderNoradId(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return true;
+            foreach (var ch in id) if (!char.IsDigit(ch)) return false;   // Alpha-5 编码按真实编号处理
+            int n;
+            return int.TryParse(id, out n) && n >= 70000;
+        }
+
+        /// <summary>粗略校验下载内容是否为一组可用 TLE（必须同时出现第 1 行与第 2 行）。</summary>
+        private static bool LooksLikeTle(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            bool l1 = false, l2 = false;
+            foreach (var raw in s.Split('\n'))
+            {
+                var t = raw.Trim();
+                if (t.StartsWith("1 ")) l1 = true;
+                else if (t.StartsWith("2 ")) l2 = true;
+                if (l1 && l2) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 取 TLE 第 1 行的 NORAD 编号：常规 5 位、Alpha-5（字母编码）以及 2026 年后出现的
+        /// 6 位数字编号都要兼容，否则 `Substring(2,5)` 会把新编号截断导致匹配不上。
+        /// </summary>
+        private static string TleIdOf(string line1)
+        {
+            if (string.IsNullOrEmpty(line1) || line1.Length < 7) return "";
+            var s5 = line1.Substring(2, 5).Trim();
+            if (s5.Length == 5 && char.IsDigit(s5[0]) && char.IsDigit(s5[4])
+                && line1.Length > 7 && char.IsDigit(line1[7]))
+                return line1.Substring(2, 6).Trim();
+            return s5;
+        }
+
+        /// <summary>把下载文本解析成 NORAD 编号 → (第1行, 第2行)。</summary>
+        private static Dictionary<string, (string L1, string L2)> ParseTleBlocks(string downloaded)
         {
             var byId = new Dictionary<string, (string L1, string L2)>(StringComparer.OrdinalIgnoreCase);
-            string dName = null, dL1 = null;
-            foreach (var raw in downloaded.Split('\n'))
+            string dL1 = null;
+            foreach (var raw in (downloaded ?? "").Split('\n'))
             {
                 var t = raw.Trim();
                 if (t.Length == 0) continue;
                 if (t.StartsWith("1 ")) dL1 = t;
                 else if (t.StartsWith("2 ") && dL1 != null)
                 {
-                    var id = dL1.Substring(2, 5).Trim();
-                    byId[id] = (dL1, t);
+                    var id = TleIdOf(dL1);
+                    if (id.Length > 0) byId[id] = (dL1, t);
                     dL1 = null;
                 }
-                else dName = t;
             }
+            return byId;
+        }
 
-            var path = Path.Combine(Application.StartupPath, "tle.txt");
+        private static List<(string Name, string L1, string L2)> ReadLocalTleBlocks(string path)
+        {
             var blocks = new List<(string Name, string L1, string L2)>();
             string name = null, l1 = null;
             foreach (var raw in File.Exists(path) ? File.ReadAllLines(path) : Array.Empty<string>())
@@ -4329,26 +4420,131 @@ namespace SatControl
                 }
                 else name = t;
             }
+            return blocks;
+        }
 
+        private static void WriteLocalTleBlocks(string path, IEnumerable<(string Name, string L1, string L2)> blocks)
+        {
             var outLines = new List<string> { "; TLE 两行根数（已在线合并更新）", "; 卫星名与 satfreq.ini 显示名一致", "" };
             foreach (var b in blocks)
             {
-                var id = b.L1.Substring(2, 5).Trim();
-                if (byId.TryGetValue(id, out var upd))
-                {
-                    outLines.Add(b.Name);
-                    outLines.Add(upd.L1);
-                    outLines.Add(upd.L2);
-                }
-                else
-                {
-                    outLines.Add(b.Name);
-                    outLines.Add(b.L1);
-                    outLines.Add(b.L2);
-                }
+                outLines.Add(b.Name);
+                outLines.Add(b.L1);
+                outLines.Add(b.L2);
                 outLines.Add("");
             }
             File.WriteAllLines(path, outLines);
+        }
+
+        /// <summary>按 NORAD 编号把在线 TLE 合并进本地 tle.txt，保留本地显示名与未匹配条目。</summary>
+        /// <param name="missing">本地有、本次下载里没有的编号，供逐星补拉。</param>
+        /// <returns>本次实际更新的条目数。</returns>
+        private int MergeTle(string downloaded, out List<string> missing)
+        {
+            missing = new List<string>();
+            var byId = ParseTleBlocks(downloaded);
+            var path = Path.Combine(Application.StartupPath, "tle.txt");
+            var blocks = ReadLocalTleBlocks(path);
+
+            var outBlocks = new List<(string Name, string L1, string L2)>();
+            int matched = 0;
+            foreach (var b in blocks)
+            {
+                var id = TleIdOf(b.L1);
+                if (byId.TryGetValue(id, out var upd))
+                {
+                    outBlocks.Add((b.Name, upd.L1, upd.L2));
+                    matched++;
+                }
+                else
+                {
+                    if (id.Length > 0) missing.Add(id);
+                    outBlocks.Add(b);
+                }
+            }
+            WriteLocalTleBlocks(path, outBlocks);
+            return matched;
+        }
+
+        /// <summary>
+        /// 把来源里「本地没有、但卫星表里存在」的条目补进 tle.txt（用于 Celestrak 尚未编目的星，
+        /// 例如静安梦想星 JAMX01）。名称按卫星表显示名写入，保证 SGP4 能按名字对上。
+        /// </summary>
+        /// <returns>本次补齐的条目数。</returns>
+        private int MergeNewFrom(string downloaded)
+        {
+            var source = new List<(string SrcName, string L1, string L2, string Id)>();
+            string sName = null, sL1 = null;
+            foreach (var raw in (downloaded ?? "").Split('\n'))
+            {
+                var t = raw.Trim();
+                if (t.Length == 0) continue;
+                if (t.StartsWith("1 ")) { sL1 = t; continue; }
+                if (t.StartsWith("2 ") && sL1 != null)
+                {
+                    source.Add((sName, sL1, t, TleIdOf(sL1)));
+                    sL1 = null;
+                    continue;
+                }
+                sName = t;
+            }
+
+            var path = Path.Combine(Application.StartupPath, "tle.txt");
+            var blocks = ReadLocalTleBlocks(path);
+            var haveIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var haveNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var b in blocks)
+            {
+                var id = TleIdOf(b.L1);
+                if (id.Length > 0) haveIds.Add(id);
+                if (!string.IsNullOrWhiteSpace(b.Name)) haveNames.Add(b.Name.Trim());
+            }
+
+            var add = new List<(string Name, string L1, string L2)>();
+            foreach (var s in source)
+            {
+                if (s.Id.Length == 0 || haveIds.Contains(s.Id)) continue;
+                var localName = ResolveLocalName(s.SrcName);
+                if (localName == null || haveNames.Contains(localName)) continue;
+                add.Add((localName, s.L1, s.L2));
+                haveIds.Add(s.Id);
+                haveNames.Add(localName);
+            }
+
+            if (add.Count == 0) return 0;
+            var outBlocks = new List<(string Name, string L1, string L2)>(blocks);
+            outBlocks.AddRange(add);
+            WriteLocalTleBlocks(path, outBlocks);
+            return add.Count;
+        }
+
+        /// <summary>把来源卫星名对到卫星表显示名；仅唯一命中时返回，避免张冠李戴。</summary>
+        private string ResolveLocalName(string srcName)
+        {
+            var norm = NormSatName(srcName);
+            if (norm.Length < 3 || _sats == null || _sats.Count == 0) return null;
+
+            string hit = null;
+            int hits = 0;
+            foreach (var s in _sats)
+            {
+                if (s == null) continue;
+                var n = NormSatName(s.Name);
+                if (n.Length == 0) continue;
+                bool ok = n == norm
+                          || NormSatName(s.Key) == norm
+                          || n.StartsWith(norm, StringComparison.Ordinal)
+                          || n.Contains(norm)
+                          || NormSatName(s.Note).Contains(norm);
+                if (ok) { hits++; hit = s.Name; if (hits > 1) return null; }
+            }
+            return hits == 1 ? hit : null;
+        }
+
+        private static string NormSatName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return new string(s.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
         }
 
         // ---------- 电台设置 / 云台设置：设备连接卡二级弹窗（复用原参数控件实例，关闭仅隐藏以保留控件） ----------

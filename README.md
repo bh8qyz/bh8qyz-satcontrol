@@ -190,6 +190,14 @@ dotnet publish SatControl.csproj -c Release -r win-x86 --self-contained true
 
 ## 更新记录
 
+### V0.1.0（2027-01-02）
+- **星历更新彻底修好**：主源 `GROUP=amateur` 合并后，对"表里有、主源没给"的卫星按 `CATNR` 逐星补拉（实测 16/16 成功，间隔 350 ms）；校验改为必须同时含 TLE 第 1/2 行、主源与本地编号零交集直接报错，不再出现"提示完成但没更新"；NORAD 编号解析兼容 6 位；新增 `BI4PYM/AutoTLE` 补录源（只补表有·本地无·名称唯一命中的星）；状态栏输出「主源匹配 / 逐星补拉 / 补录」明细。实测 `tle.txt` 62 条、最老星历 2 天，过境卡显示「星历 2 天」。
+- **卫星库补齐**：新增「静安梦想星 JAMX01」（Celestrak 无此星，AutoTLE 2026-195F 占位 70001 补录；digipeater 435.175/145.950 FM，另有 SSTV/BPSK 435.075、遥测 435.500 两个频道）；新增 XW-3 (HO-113) 50466、IO-117 (GREENCUBE) 53109、TEVEL2-8 63239、AO-27 22825；CO-128 按编号 69912 补入星历。卫星表 67 → 71 条、`tle.txt` 62 → 67 条。
+- **频率表合规标注**：9 颗 400.15–402 MHz 的音乐信标星（OPTISAT / OTP-2 / Replicator-2 / Flamingo-1 / T.MicroSat-1,-2 / EMISAR / BALKAN-1 / Out of the Box）备注统一加「非业余频段·仅监听」——该段属空间研究/气象辅助等业务，不是业余业务，可收听不可发射。
+- **ISS 上行改为中国适用值**：主行上行 144.490 → `145.200`（Region 3 与 Region 1 同频），美洲 Region 2 的 144.490 保留为附加频道「语音(Region2 美洲)」置于下拉末尾。
+- **实测**：UI 自动化点击「更新星历」通过；`SatelliteEntry` 解析 71 条零失败；9 颗标注 9/9；5 颗新增星 `Sgp4Tracker` 全部 HasTle 真、24h 过境 5/5/2/4/4 次。
+- 版本号：窗口标题「测试版 V0.1.0」，程序集/文件版本 `0.1.0.0`。
+
 ### V0.0.9（2026-12-30）
 - **安全**：`RadioCat` 新增 `_pttOn`/`PttOn`，断开串口前先补发松键（CI-V `1C 00 00` / Yaesu `TX0`），断线不会把电台留在发射态；发射中点关闭会弹深色确认框「退出会立刻停止发射并松开 PTT」，未发射时关闭立即退出。
 - **可靠性**：新增单实例锁（`Local\SatControl_BH8QYZ_SingleInstance`，重复启动只把已有窗口提到前台）；`SaveConfig`/`SaveVideoConfig`/`SaveSstvConfig`/`CloseSerial`/QSO 保存与读取等关键路径的 `catch` 全部补日志；RTSP 重连改为 1→2→4→8→15 秒指数退避（出帧即复位）；`sstv\incoming` 启动保洁（PNG>500 张时只删 30 天前最旧至 400 张，`tx-debug.log`>2 MB 删除）。
