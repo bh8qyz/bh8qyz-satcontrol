@@ -193,16 +193,16 @@ namespace SatControl
             y += 34;
             _lblRxCtcss = _lblRxCtcssRow;
 
-            _lblChLabel = new Label { Location = new Point(16, y + 6), Size = new Size(400, 26), ForeColor = s.SubText, Text = "转发器 / 频道（二级下拉）" };
+            _lblChLabel = new Label { Location = new Point(16, y + 2), Size = new Size(420, 30), ForeColor = s.SubText, Text = "转发器 / 频道（二级下拉）" };
             _cmbCh = new ComboBox
             {
-                Location = new Point(16, y + 52), Width = 400, DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new Point(16, y + 76), Width = 400, Height = 40, DropDownStyle = ComboBoxStyle.DropDownList,
                 FlatStyle = FlatStyle.Flat, BackColor = s.InputBg, ForeColor = s.InputText
             };
             _cmbCh.SelectedIndexChanged += (e, a) => OnChannelPick();
             _pnlDetail.Controls.Add(_lblChLabel); _pnlDetail.Controls.Add(_cmbCh);
 
-            _lblTx = new Label { Location = new Point(16, y + 110), Size = new Size(420, 40), ForeColor = s.Text, TextAlign = ContentAlignment.MiddleLeft };
+            _lblTx = new Label { Location = new Point(16, y + 140), Size = new Size(420, 40), ForeColor = s.Text, TextAlign = ContentAlignment.MiddleLeft };
             _pnlDetail.Controls.Add(_lblTx);
         }
 
